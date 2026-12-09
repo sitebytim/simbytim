@@ -9,7 +9,9 @@
     canvas { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; }
     .panel { position: fixed; background: rgba(12,14,24,.82); border: 2px solid #566; padding: 8px 10px; }
     #status { top: 10px; left: 10px; min-width: 210px; }
-    #inspector { top: 10px; right: 10px; width: 260px; display: none; }
+    #inspector { top: 10px; right: 10px; width: 260px; display: none; max-height: 60vh; overflow: auto; }
+    #mind { top: 220px; left: 10px; width: 230px; max-height: calc(100vh - 340px); overflow: auto; }
+    em { color: #ffd890; }
     #log { bottom: 10px; left: 10px; width: min(420px, calc(100vw - 40px)); }
     #help { bottom: 10px; right: 10px; color: #aab; }
     button { font: inherit; background: #223; color: #eee; border: 1px solid #667; cursor: pointer; margin-right: 3px; }
@@ -17,14 +19,15 @@
     .bar { display: inline-block; width: 100px; height: 8px; background: #333; vertical-align: middle; }
     .bar i { display: block; height: 100%; background: #d9903d; }
     ul { margin: 4px 0; padding-left: 16px; }
-    @media (max-width: 800px) { #help { display: none; } #inspector { width: 190px; } }
+    @media (max-width: 800px) { #help, #mind { display: none; } #inspector { width: 190px; } }
   </style>
 </head>
 <body>
   <div id="status" class="panel">Connecting…</div>
-  <div id="inspector" class="panel"></div>
-  <div id="log" class="panel">Click a person to see what is on their mind.</div>
-  <div id="help" class="panel">WASD move · E use / talk<br />←/→ turn · wheel zoom<br />click a person to inspect<br />Orange: shop · Purple: depot</div>
+  <div id="mind" class="panel"></div>
+  <div id="inspector" class="panel"><div></div><button>Possess (P)</button></div>
+  <div id="log" class="panel">Click a person to read them. Press P to possess them.</div>
+  <div id="help" class="panel">WASD move or drive · drag to look · wheel zoom<br />E use, talk, get in or out · V camera<br />Car: F engine · G gear · Space handbrake<br />Click a person, then P to possess</div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

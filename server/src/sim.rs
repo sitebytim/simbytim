@@ -1,5 +1,6 @@
 //! The authoritative world: NPC needs and schedules, economy, weather, physics.
 //! No networking here, so it can be tested on its own.
+use crate::cars::{parking_spots, Car, Controls, Door, Gear, CAR_COUNT, DOOR_TIME};
 use crate::city::{cell_pos, pos_cell, City, Kind, Rng, CELL, GRID};
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -53,11 +54,12 @@ pub struct NpcData {
     pub memory: VecDeque<String>,
     /// Relationship value with other NPCs, by id.
     pub friends: BTreeMap<usize, f32>,
-    /// Opinion of players, by player name.
-    pub opinions: BTreeMap<String, f32>,
     pub meals: u32,
     pub x: f32,
     pub z: f32,
+    /// Building index of the parcel they are carrying, if any.
+    #[serde(default)]
+    pub delivery: Option<usize>,
 }
 
 impl NpcData {
@@ -78,30 +80,17 @@ pub struct Npc {
     stuck: f32,
     last_dist: f32,
     chat_cooldown: f32,
+    /// Viewer currently possessing this person. `None` means they run their own life.
+    pub pilot: Option<u32>,
+    /// Car they are sitting in.
+    pub car: Option<usize>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PlayerData {
-    pub wallet: f32,
-    pub hunger: f32,
-    /// Building index of the current delivery, if any.
-    pub delivery: Option<usize>,
-    pub x: f32,
-    pub z: f32,
-}
-
-impl Default for PlayerData {
-    fn default() -> Self {
-        let (x, z) = cell_pos((20, 20));
-        PlayerData { wallet: 50.0, hunger: 20.0, delivery: None, x, z }
-    }
-}
-
-pub struct Player {
+/// A connected person watching the world through one of its residents.
+pub struct Viewer {
     pub name: String,
-    pub data: PlayerData,
-    body: RigidBodyHandle,
-    input: (f32, f32),
+    pub person: usize,
+    walk: (f32, f32),
 }
 
 pub struct Sim {
@@ -110,9 +99,10 @@ pub struct Sim {
     pub rng: Rng,
     physics: PhysicsWorld,
     pub npcs: Vec<Npc>,
-    pub players: BTreeMap<u32, Player>,
-    /// Players who have left; kept so they get their wallet back.
-    pub offline: BTreeMap<String, PlayerData>,
+    pub cars: Vec<Car>,
+    pub viewers: BTreeMap<u32, Viewer>,
+    /// Who each name was last possessing.
+    pub bookmarks: BTreeMap<String, usize>,
     crates: Vec<RigidBodyHandle>,
     /// Stock per building (only shops use it).
     pub stock: Vec<u32>,
@@ -160,7 +150,12 @@ impl Sim {
 
         let crates = (0..CRATES)
             .map(|_| {
-                let (x, z) = cell_pos(city.random_open_cell(&mut rng));
+                let (x, z) = loop {
+                    let (x, z) = cell_pos(city.random_open_cell(&mut rng));
+                    if parking_spots().iter().all(|s| (s.0 - x).hypot(s.1 - z) > 4.0) {
+                        break (x, z);
+                    }
+                };
                 physics
                     .insert(
                         RigidBodyBuilder::dynamic().translation(Vector::new(x, 0.5, z)).linear_damping(0.5),
@@ -194,10 +189,10 @@ impl Sim {
                         activity: Activity::Wander,
                         memory: VecDeque::new(),
                         friends: BTreeMap::new(),
-                        opinions: BTreeMap::new(),
                         meals: 0,
                         x,
                         z,
+                        delivery: None,
                     },
                     body: walker(&mut physics, x, z),
                     path: VecDeque::new(),
@@ -206,7 +201,23 @@ impl Sim {
                     stuck: 0.0,
                     last_dist: f32::MAX,
                     chat_cooldown: 0.0,
+                    pilot: None,
+                    car: None,
                 }
+            })
+            .collect();
+
+        // One car per household, parked at the free spot nearest their door.
+        let mut spots = parking_spots();
+        let cars = homes
+            .iter()
+            .take(CAR_COUNT)
+            .map(|&home| {
+                let (hx, hz) = cell_pos(city.buildings[home].door);
+                let near = |s: &(f32, f32, f32)| (s.0 - hx).hypot(s.1 - hz);
+                let best = (0..spots.len()).min_by(|&a, &b| near(&spots[a]).total_cmp(&near(&spots[b]))).unwrap();
+                let (x, z, heading) = spots.remove(best);
+                Car::new(&mut physics, home, x, z, heading)
             })
             .collect();
 
@@ -217,8 +228,9 @@ impl Sim {
             rng,
             physics,
             npcs,
-            players: BTreeMap::new(),
-            offline: BTreeMap::new(),
+            cars,
+            viewers: BTreeMap::new(),
+            bookmarks: BTreeMap::new(),
             crates,
             stock,
             minutes: 7.0 * 60.0,
@@ -259,7 +271,10 @@ impl Sim {
 
         for i in 0..self.npcs.len() {
             self.update_needs(i);
-            // Re-think about once a second, staggered across NPCs.
+            if self.npcs[i].pilot.is_some() {
+                continue; // a viewer makes their choices
+            }
+            // Re-think about once a second, staggered across people.
             if (self.tick + i as u64) % 30 == 0 {
                 self.decide(i);
             }
@@ -268,25 +283,90 @@ impl Sim {
         if self.tick % 30 == 0 {
             self.chat();
         }
-        for p in self.players.values_mut() {
-            p.data.hunger = (p.data.hunger + 0.05 * MINUTES_PER_TICK).min(100.0);
-            // A starving player walks slower.
-            let speed = if p.data.hunger > 85.0 { PLAYER_SPEED * 0.6 } else { PLAYER_SPEED };
-            steer(&mut self.physics, p.body, p.input.0 * speed, p.input.1 * speed);
-        }
+        self.step_viewers();
+        self.step_cars();
 
         self.physics.step();
 
         for n in &mut self.npcs {
-            if n.inside.is_none() {
+            if let Some(c) = n.car {
+                let (x, z, _) = self.cars[c].pose(&self.physics);
+                (n.data.x, n.data.z) = (x, z);
+            } else if n.inside.is_none() {
                 let t = self.physics.bodies[n.body].translation();
                 (n.data.x, n.data.z) = (t.x, t.z);
             }
         }
-        for p in self.players.values_mut() {
-            let t = self.physics.bodies[p.body].translation();
-            (p.data.x, p.data.z) = (t.x, t.z);
+    }
+
+    fn step_viewers(&mut self) {
+        for v in self.viewers.values() {
+            let n = &mut self.npcs[v.person];
+            n.data.activity = match n.inside {
+                Some(b) if b == n.data.home => Activity::Sleep,
+                Some(b) if b == n.data.job => Activity::Work,
+                _ => Activity::Wander,
+            };
+            if n.inside.is_some() || n.car.is_some() {
+                continue;
+            }
+            let busy = self.cars.iter().any(|c| matches!(c.door, Door::GettingIn(i, _) if i == v.person));
+            // Someone starving walks slower.
+            let speed = if busy { 0.0 } else if n.data.hunger > 85.0 { PLAYER_SPEED * 0.6 } else { PLAYER_SPEED };
+            steer(&mut self.physics, n.body, v.walk.0 * speed, v.walk.1 * speed);
         }
+    }
+
+    fn step_cars(&mut self) {
+        let dt = 1.0 / TICK_HZ;
+        for c in 0..self.cars.len() {
+            match self.cars[c].door {
+                Door::Closed => {}
+                Door::GettingIn(i, t) if t > dt => self.cars[c].door = Door::GettingIn(i, t - dt),
+                Door::GettingOut(i, t) if t > dt => self.cars[c].door = Door::GettingOut(i, t - dt),
+                Door::GettingIn(i, _) => {
+                    self.cars[c].door = Door::Closed;
+                    self.cars[c].driver = Some(i);
+                    self.npcs[i].car = Some(c);
+                    self.physics.bodies[self.npcs[i].body].set_enabled(false);
+                }
+                Door::GettingOut(i, _) => {
+                    self.cars[c].door = Door::Closed;
+                    self.step_out(i, c);
+                }
+            }
+            self.cars[c].drive(&mut self.physics, dt);
+        }
+    }
+
+    /// Stand a person beside the car, preferring the driver's side.
+    fn step_out(&mut self, i: usize, c: usize) {
+        let half = GRID as f32 * CELL / 2.0 - 0.5;
+        let clear = |(x, z): (f32, f32)| x.abs() < half && z.abs() < half && self.city.walkable(pos_cell(x, z));
+        let driver_side = self.cars[c].door_position(&self.physics, 1.0);
+        let other = self.cars[c].door_position(&self.physics, -1.0);
+        let (x, z) = if clear(driver_side) || !clear(other) { driver_side } else { other };
+        self.cars[c].driver = None;
+        self.cars[c].engine = false;
+        self.cars[c].gear = Gear::P;
+        self.cars[c].controls = Controls::default();
+        self.npcs[i].car = None;
+        self.put_outdoors(i, x.clamp(-half, half), z.clamp(-half, half));
+    }
+
+    fn put_outdoors(&mut self, i: usize, x: f32, z: f32) {
+        let n = &mut self.npcs[i];
+        n.inside = None;
+        (n.data.x, n.data.z) = (x, z);
+        let body = &mut self.physics.bodies[n.body];
+        body.set_enabled(true);
+        body.set_translation(Vector::new(x, 0.9, z), true);
+        body.set_linvel(Vector::ZERO, true);
+        n.path.clear();
+    }
+
+    pub fn anyone_driving(&self) -> bool {
+        self.cars.iter().any(|c| c.driver.is_some())
     }
 
     fn update_needs(&mut self, i: usize) {
@@ -393,13 +473,7 @@ impl Sim {
     fn leave_building(&mut self, i: usize, b: usize) {
         let (x, z) = cell_pos(self.city.buildings[b].door);
         let jitter = (self.rng.float() - 0.5, self.rng.float() - 0.5);
-        let n = &mut self.npcs[i];
-        n.inside = None;
-        (n.data.x, n.data.z) = (x + jitter.0, z + jitter.1);
-        let body = &mut self.physics.bodies[n.body];
-        body.set_enabled(true);
-        body.set_translation(Vector::new(n.data.x, 0.9, n.data.z), true);
-        n.path.clear();
+        self.put_outdoors(i, x + jitter.0, z + jitter.1);
     }
 
     fn act(&mut self, i: usize) {
@@ -481,7 +555,7 @@ impl Sim {
         for a in 0..self.npcs.len() {
             for b in a + 1..self.npcs.len() {
                 let (x, y) = (&self.npcs[a], &self.npcs[b]);
-                if x.inside.is_some() || y.inside.is_some() || x.chat_cooldown > 0.0 || y.chat_cooldown > 0.0 {
+                if x.inside.is_some() || y.inside.is_some() || x.car.is_some() || y.car.is_some() || x.chat_cooldown > 0.0 || y.chat_cooldown > 0.0 {
                     continue;
                 }
                 if (x.data.x - y.data.x).hypot(x.data.z - y.data.z) > 1.8 {
@@ -501,7 +575,7 @@ impl Sim {
         }
     }
 
-    // ---- players ----
+    // ---- possession ----
 
     pub fn join(&mut self, id: u32, wanted: &str) -> String {
         let mut base: String = wanted.chars().filter(|c| c.is_alphanumeric()).take(16).collect();
@@ -510,103 +584,254 @@ impl Sim {
         }
         let mut name = base.clone();
         let mut k = 2;
-        while self.players.values().any(|p| p.name == name) {
+        while self.viewers.values().any(|v| v.name == name) {
             name = format!("{base}{k}");
             k += 1;
         }
-        let data = self.offline.remove(&name).unwrap_or_default();
-        let body = walker(&mut self.physics, data.x, data.z);
-        self.players.insert(id, Player { name: name.clone(), data, body, input: (0.0, 0.0) });
+        // Back to the same person if free, otherwise anyone who is.
+        let person = self
+            .bookmarks
+            .get(&name)
+            .copied()
+            .into_iter()
+            .chain(0..self.npcs.len())
+            .find(|&i| self.npcs.get(i).is_some_and(|n| n.pilot.is_none()))
+            .expect("more viewers than residents");
+        self.viewers.insert(id, Viewer { name: name.clone(), person, walk: (0.0, 0.0) });
+        self.take_over(id, person);
         name
     }
 
     pub fn leave(&mut self, id: u32) {
-        if let Some(p) = self.players.remove(&id) {
-            self.physics.remove_body_with_colliders(p.body, true);
-            self.offline.insert(p.name, p.data);
+        if let Some(v) = self.viewers.remove(&id) {
+            self.release(v.person);
+            self.bookmarks.insert(v.name, v.person);
         }
     }
 
-    /// Movement intent from a client. The server clamps it, so clients cannot speed up.
-    pub fn input(&mut self, id: u32, x: f32, z: f32) {
-        if let Some(p) = self.players.get_mut(&id) {
+    /// Switch to seeing and acting through someone else.
+    pub fn possess(&mut self, id: u32, person: usize) -> String {
+        let Some(old) = self.viewers.get(&id).map(|v| v.person) else { return String::new() };
+        match self.npcs.get(person) {
+            None => return "There is no such person.".into(),
+            Some(n) if n.pilot.is_some() => return format!("{} is already possessed.", n.data.name),
+            Some(_) => {}
+        }
+        self.release(old);
+        let v = self.viewers.get_mut(&id).unwrap();
+        (v.person, v.walk) = (person, (0.0, 0.0));
+        self.take_over(id, person);
+        format!("You are now {}.", self.npcs[person].data.name)
+    }
+
+    fn take_over(&mut self, id: u32, i: usize) {
+        self.npcs[i].pilot = Some(id);
+        self.npcs[i].path.clear();
+        self.npcs[i].target = None;
+        steer(&mut self.physics, self.npcs[i].body, 0.0, 0.0);
+    }
+
+    /// Hand a person back to their own judgement.
+    fn release(&mut self, i: usize) {
+        self.npcs[i].pilot = None;
+        for c in 0..self.cars.len() {
+            if matches!(self.cars[c].door, Door::GettingIn(p, _) | Door::GettingOut(p, _) if p == i) {
+                self.cars[c].door = Door::Closed;
+            }
+        }
+        if let Some(c) = self.npcs[i].car {
+            let b = &mut self.physics.bodies[self.cars[c].body];
+            b.set_linvel(Vector::ZERO, true);
+            self.step_out(i, c);
+        }
+        self.decide(i);
+    }
+
+    // ---- what a possessed person can do ----
+
+    /// Walking direction in world space. Clamped here, so clients cannot speed up.
+    pub fn walk(&mut self, id: u32, x: f32, z: f32) {
+        if let Some(v) = self.viewers.get_mut(&id) {
             if x.is_finite() && z.is_finite() {
                 let len = x.hypot(z).max(1.0);
-                p.input = (x / len, z / len);
+                v.walk = (x / len, z / len);
             }
         }
     }
 
-    /// The "E" key. Returns the message to show that player.
+    fn car_of(&self, id: u32) -> Option<usize> {
+        self.npcs[self.viewers.get(&id)?.person].car
+    }
+
+    pub fn drive(&mut self, id: u32, c: Controls) {
+        let Some(car) = self.car_of(id) else { return };
+        let f = |v: f32, lo: f32| if v.is_finite() { v.clamp(lo, 1.0) } else { 0.0 };
+        self.cars[car].controls =
+            Controls { throttle: f(c.throttle, 0.0), brake: f(c.brake, 0.0), steer: f(c.steer, -1.0), handbrake: c.handbrake };
+    }
+
+    pub fn engine(&mut self, id: u32) -> String {
+        let Some(car) = self.car_of(id) else { return "You are not in a car.".into() };
+        let car = &mut self.cars[car];
+        if car.engine && car.gear != Gear::P {
+            return "Put it in park before switching off.".into();
+        }
+        car.engine = !car.engine;
+        if car.engine { "The engine starts.".into() } else { "Engine off.".into() }
+    }
+
+    pub fn shift(&mut self, id: u32) -> String {
+        let Some(c) = self.car_of(id) else { return "You are not in a car.".into() };
+        if !self.cars[c].engine {
+            return "Start the engine first (F).".into();
+        }
+        if self.cars[c].speed(&self.physics).abs() > 0.5 {
+            return "Stop before changing gear.".into();
+        }
+        let car = &mut self.cars[c];
+        car.gear = match car.gear {
+            Gear::P => Gear::D,
+            Gear::D => Gear::R,
+            Gear::R => Gear::P,
+        };
+        format!("Gear: {:?}", car.gear)
+    }
+
+    /// The "E" key. Returns the message to show that viewer.
     pub fn interact(&mut self, id: u32) -> String {
-        let Some(p) = self.players.get(&id) else { return String::new() };
-        let (px, pz, name) = (p.data.x, p.data.z, p.name.clone());
+        let Some(i) = self.viewers.get(&id).map(|v| v.person) else { return String::new() };
+
+        if let Some(c) = self.npcs[i].car {
+            if self.cars[c].speed(&self.physics).abs() > 0.5 || self.cars[c].gear != Gear::P {
+                return "Stop and put it in park first (G).".into();
+            }
+            if self.cars[c].door == Door::Closed {
+                self.cars[c].door = Door::GettingOut(i, DOOR_TIME);
+            }
+            return "You open the door.".into();
+        }
+        if let Some(b) = self.npcs[i].inside {
+            self.leave_building(i, b);
+            return format!("You step out of {}.", self.city.buildings[b].name);
+        }
+
+        let (px, pz) = (self.npcs[i].data.x, self.npcs[i].data.z);
         let near = |x: f32, z: f32| (x - px).hypot(z - pz);
+
+        let car = (0..self.cars.len())
+            .map(|c| {
+                let (x, z) = self.cars[c].door_position(&self.physics, 1.0);
+                (c, near(x, z))
+            })
+            .filter(|&(_, d)| d < 1.8)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((c, _)) = car {
+            let home = self.cars[c].home;
+            if home != self.npcs[i].data.home {
+                return format!("Locked. This car belongs to {}.", self.city.buildings[home].name);
+            }
+            if self.cars[c].driver.is_some() || self.cars[c].door != Door::Closed {
+                return "Someone is using it.".into();
+            }
+            self.cars[c].door = Door::GettingIn(i, DOOR_TIME);
+            return "You unlock the car and open the door.".into();
+        }
+
         let door = (0..self.city.buildings.len()).find(|&b| {
             let (x, z) = cell_pos(self.city.buildings[b].door);
             near(x, z) < REACH
         });
-
         if let Some(b) = door {
             let place = self.city.buildings[b].name.clone();
             let kind = self.city.buildings[b].kind;
             let homes = self.city.of_kind(Kind::Home);
             let pick = homes[self.rng.range(homes.len())];
-            let p = self.players.get_mut(&id).unwrap();
-            if p.data.delivery == Some(b) {
-                p.data.delivery = None;
-                p.data.wallet += DELIVERY_PAY;
+            let d = &mut self.npcs[i].data;
+            if d.delivery == Some(b) {
+                d.delivery = None;
+                d.money += DELIVERY_PAY;
+                d.remember(format!("Delivered a parcel to {place}"));
                 return format!("Parcel delivered to {place}. You earned ${DELIVERY_PAY}.");
             }
-            match kind {
-                Kind::Shop => {
-                    if self.stock[b] == 0 {
-                        return format!("{place} is sold out until 6:00.");
-                    }
-                    if p.data.wallet < FOOD_PRICE {
-                        return format!("A meal costs ${FOOD_PRICE}. You cannot afford it.");
-                    }
-                    self.stock[b] -= 1;
-                    p.data.wallet -= FOOD_PRICE;
-                    p.data.hunger = 0.0;
-                    return format!("You bought a meal at the {place}.");
+            if kind == Kind::Shop && (d.hunger > 20.0 || d.job != b) {
+                if self.stock[b] == 0 {
+                    return format!("{place} is sold out until 6:00.");
                 }
-                Kind::Depot => {
-                    if p.data.delivery.is_some() {
-                        return "Deliver the parcel you already have first.".into();
-                    }
-                    p.data.delivery = Some(pick);
-                    return format!("Parcel picked up. Take it to {}.", self.city.buildings[pick].name);
+                if d.money < FOOD_PRICE {
+                    return format!("A meal costs ${FOOD_PRICE}. You cannot afford it.");
                 }
-                _ => {}
+                self.stock[b] -= 1;
+                d.money -= FOOD_PRICE;
+                d.hunger = 0.0;
+                d.meals += 1;
+                d.remember(format!("Ate at the {place}"));
+                return format!("You bought a meal at the {place}.");
+            }
+            if kind == Kind::Depot && d.delivery.is_none() {
+                d.delivery = Some(pick);
+                return format!("Parcel picked up. Take it to {}.", self.city.buildings[pick].name);
+            }
+            if b == d.home || b == d.job {
+                self.npcs[i].inside = Some(b);
+                self.physics.bodies[self.npcs[i].body].set_enabled(false);
+                let why = if b == self.npcs[i].data.home { "to rest" } else { "to work" };
+                return format!("You go into {place} {why}. E to come out.");
             }
         }
 
         let nearest = (0..self.npcs.len())
-            .filter(|&i| self.npcs[i].inside.is_none())
-            .map(|i| (i, near(self.npcs[i].data.x, self.npcs[i].data.z)))
+            .filter(|&j| j != i && self.npcs[j].inside.is_none() && self.npcs[j].car.is_none())
+            .map(|j| (j, near(self.npcs[j].data.x, self.npcs[j].data.z)))
             .filter(|&(_, d)| d < REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = nearest {
-            let d = &mut self.npcs[i].data;
-            let opinion = d.opinions.entry(name.clone()).or_insert(0.0);
-            *opinion = (*opinion + 3.0).min(100.0);
-            let line = if d.hunger > 60.0 {
-                "I'm starving."
-            } else if d.energy < 35.0 {
-                "I can barely keep my eyes open."
-            } else if self.weather == Weather::Rain {
-                "Hate this rain."
-            } else if *opinion > 15.0 {
-                "Good to see you again!"
-            } else {
-                "Oh, hello."
-            };
-            let reply = format!("{}: \"{line}\"", d.name);
-            d.remember(format!("Talked with {name}"));
-            return reply;
+        if let Some((j, _)) = nearest {
+            let mine = self.npcs[i].data.name.clone();
+            let line = self.thought(j);
+            let d = &mut self.npcs[j].data;
+            let v = d.friends.entry(i).or_insert(0.0);
+            *v = (*v + 3.0).min(100.0);
+            d.remember(format!("Talked with {mine}"));
+            let theirs = d.name.clone();
+            let v = self.npcs[i].data.friends.entry(j).or_insert(0.0);
+            *v = (*v + 3.0).min(100.0);
+            self.npcs[i].data.remember(format!("Talked with {theirs}"));
+            return format!("{theirs}: \"{line}\"");
         }
         "Nothing to use here.".into()
+    }
+
+    /// One line in this person's own voice, from what is actually true for them.
+    pub fn thought(&self, i: usize) -> String {
+        let d = &self.npcs[i].data;
+        let place = |b: usize| self.city.buildings[b].name.as_str();
+        if d.hunger > 65.0 {
+            return if d.money < FOOD_PRICE {
+                "I'm starving, and I can't afford a meal.".into()
+            } else {
+                "I need to eat something.".into()
+            };
+        }
+        if d.energy < 30.0 {
+            return format!("I can barely stand. I want my bed at {}.", place(d.home));
+        }
+        if let Some(b) = d.delivery {
+            return format!("This parcel has to get to {}.", place(b));
+        }
+        if d.activity == Activity::Work {
+            return format!("Another shift at the {}.", place(d.job));
+        }
+        if self.weather == Weather::Rain {
+            return "This rain. I should have stayed in.".into();
+        }
+        let best = d.friends.iter().max_by(|a, b| a.1.total_cmp(b.1));
+        let worst = d.friends.iter().min_by(|a, b| a.1.total_cmp(b.1));
+        if let Some((&j, _)) = worst.filter(|&(_, &v)| v < 0.0) {
+            return format!("I'm still annoyed with {}.", self.npcs[j].data.name);
+        }
+        if let Some((&j, _)) = best.filter(|&(_, &v)| v >= 8.0) {
+            return format!("I hope I run into {} today.", self.npcs[j].data.name);
+        }
+        "Nothing much on my mind.".into()
     }
 
     // ---- views sent to clients ----
@@ -624,8 +849,13 @@ impl Sim {
         json!({
             "type": "snapshot",
             "day": self.day(), "hour": self.hour(), "weather": self.weather, "speed": speed,
-            "npcs": self.npcs.iter().map(|n| json!([r(n.data.x), r(n.data.z), n.data.activity, n.inside.is_some()])).collect::<Vec<_>>(),
-            "players": self.players.iter().map(|(id, p)| json!({"id": id, "name": p.name, "x": r(p.data.x), "z": r(p.data.z)})).collect::<Vec<_>>(),
+            "npcs": self.npcs.iter().map(|n| json!([r(n.data.x), r(n.data.z), n.data.activity,
+                n.inside.is_some() || n.car.is_some()])).collect::<Vec<_>>(),
+            "viewers": self.viewers.iter().map(|(id, v)| json!({"id": id, "name": v.name, "person": v.person})).collect::<Vec<_>>(),
+            "cars": self.cars.iter().map(|c| {
+                let (x, z, heading) = c.pose(&self.physics);
+                json!([r(x), r(z), r(heading), c.door != Door::Closed, c.engine])
+            }).collect::<Vec<_>>(),
             "crates": self.crates.iter().map(|&h| {
                 let b = &self.physics.bodies[h];
                 let (t, q) = (b.translation(), b.rotation());
@@ -635,19 +865,28 @@ impl Sim {
         })
     }
 
+    /// The point of view of whoever this viewer is possessing.
     pub fn you(&self, id: u32) -> Option<Value> {
-        let p = self.players.get(&id)?;
-        Some(json!({"type": "you", "wallet": p.data.wallet, "hunger": p.data.hunger, "delivery": p.data.delivery}))
+        let i = self.viewers.get(&id)?.person;
+        let n = &self.npcs[i];
+        let car = n.car.map(|c| json!({"index": c, "engine": self.cars[c].engine, "gear": self.cars[c].gear,
+            "speed": self.cars[c].speed(&self.physics)}));
+        Some(json!({
+            "type": "you", "person": self.inspect(i), "delivery": n.data.delivery,
+            "inside": n.inside.map(|b| &self.city.buildings[b].name), "car": car,
+        }))
     }
 
     pub fn inspect(&self, i: usize) -> Option<Value> {
-        let d = &self.npcs.get(i)?.data;
+        let n = self.npcs.get(i)?;
+        let d = &n.data;
         let mut friends: Vec<_> = d.friends.iter().collect();
         friends.sort_by(|a, b| b.1.total_cmp(a.1));
         Some(json!({
             "type": "npc", "id": i, "name": d.name, "activity": d.activity,
             "hunger": d.hunger, "energy": d.energy, "money": d.money,
             "home": self.city.buildings[d.home].name, "job": self.city.buildings[d.job].name,
+            "thought": self.thought(i), "possessed": n.pilot.is_some(),
             "memory": d.memory,
             "friends": friends.iter().take(3).map(|&(&j, &v)| json!([self.npcs[j].data.name, v])).collect::<Vec<_>>(),
         }))
@@ -666,6 +905,48 @@ impl Sim {
         if let Some(&h) = self.crates.get(i) {
             self.physics.bodies[h].set_translation(Vector::new(p[0], p[1], p[2]), true);
         }
+    }
+
+    pub fn car_poses(&self) -> Vec<[f32; 3]> {
+        self.cars.iter().map(|c| {
+            let (x, z, heading) = c.pose(&self.physics);
+            [x, z, heading]
+        }).collect()
+    }
+
+    pub fn restore_car(&mut self, i: usize, p: [f32; 3]) {
+        if let Some(c) = self.cars.get(i) {
+            c.place(&mut self.physics, p[0], p[1], p[2]);
+        }
+    }
+
+    /// Anyone saved while sitting in a car is stood beside its door.
+    pub fn unstick_from_cars(&mut self) {
+        for i in 0..self.npcs.len() {
+            let (x, z) = (self.npcs[i].data.x, self.npcs[i].data.z);
+            let hit = self.cars.iter().position(|c| {
+                let (cx, cz, _) = c.pose(&self.physics);
+                (cx - x).hypot(cz - z) < 0.5
+            });
+            if let Some(c) = hit {
+                let (x, z) = self.cars[c].door_position(&self.physics, 1.0);
+                self.put_outdoors(i, x, z);
+            }
+        }
+    }
+
+    /// Used by tests to set up a situation.
+    pub fn teleport(&mut self, i: usize, x: f32, z: f32) {
+        self.put_outdoors(i, x, z);
+    }
+
+    pub fn car_door(&self, c: usize) -> (f32, f32) {
+        self.cars[c].door_position(&self.physics, 1.0)
+    }
+
+    pub fn car_motion(&self, c: usize) -> (f32, f32, f32, f32) {
+        let (x, z, heading) = self.cars[c].pose(&self.physics);
+        (x, z, heading, self.cars[c].speed(&self.physics))
     }
 
     pub fn restore_npc(&mut self, i: usize, data: NpcData) {

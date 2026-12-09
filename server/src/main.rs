@@ -12,7 +12,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use server::{save, sim::Sim};
+use server::{cars::Controls, save, sim::Sim};
 use std::{collections::HashMap, env, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 use tower_http::services::ServeDir;
@@ -22,8 +22,12 @@ const MAX_CLIENTS: usize = 16;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ClientMsg {
-    Input { x: f32, z: f32 },
+    Walk { x: f32, z: f32 },
+    Drive { throttle: f32, brake: f32, steer: f32, handbrake: bool },
     Interact,
+    Engine,
+    Shift,
+    Possess { id: usize },
     Inspect { id: usize },
     Speed { value: u32 },
 }
@@ -61,12 +65,14 @@ async fn run_world(mut sim: Sim, db: String, mut commands: mpsc::Receiver<Comman
         tokio::select! {
             _ = timer.tick() => {
                 // Fast-forward runs more whole steps, so everything stays consistent.
-                for _ in 0..speed {
+                // No fast-forward while someone is at the wheel.
+                let effective = if sim.anyone_driving() { 1 } else { speed };
+                for _ in 0..effective {
                     sim.step();
                 }
                 frame += 1;
                 if frame % 2 == 0 && !clients.is_empty() {
-                    let snapshot = sim.snapshot(speed).to_string();
+                    let snapshot = sim.snapshot(effective).to_string();
                     for (id, tx) in &clients {
                         // A slow client misses frames; it never stalls the world.
                         let _ = tx.try_send(snapshot.clone());
@@ -90,12 +96,18 @@ async fn run_world(mut sim: Sim, db: String, mut commands: mpsc::Receiver<Comman
                 }
                 Command::Msg(id, msg) => {
                     let Some(tx) = clients.get(&id) else { continue };
+                    let say = |text: String| {
+                        let _ = tx.try_send(json!({"type": "event", "text": text}).to_string());
+                    };
                     match msg {
-                        ClientMsg::Input { x, z } => sim.input(id, x, z),
-                        ClientMsg::Interact => {
-                            let text = sim.interact(id);
-                            let _ = tx.try_send(json!({"type": "event", "text": text}).to_string());
+                        ClientMsg::Walk { x, z } => sim.walk(id, x, z),
+                        ClientMsg::Drive { throttle, brake, steer, handbrake } => {
+                            sim.drive(id, Controls { throttle, brake, steer, handbrake })
                         }
+                        ClientMsg::Interact => say(sim.interact(id)),
+                        ClientMsg::Engine => say(sim.engine(id)),
+                        ClientMsg::Shift => say(sim.shift(id)),
+                        ClientMsg::Possess { id: person } => say(sim.possess(id, person)),
                         ClientMsg::Inspect { id: npc } => {
                             if let Some(view) = sim.inspect(npc) {
                                 let _ = tx.try_send(view.to_string());
@@ -175,6 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed: u64 = var("SEED", "1997").parse()?;
     let web = var("WEB", concat!(env!("CARGO_MANIFEST_DIR"), "/../client/dist"));
 
+    let models = var("MODELS", concat!(env!("CARGO_MANIFEST_DIR"), "/../models"));
     let sim = save::load_or_new(&db, seed)?;
     println!("world: seed {}, day {}", sim.seed, sim.day());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -182,7 +195,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (commands, rx) = mpsc::channel(256);
     tokio::spawn(run_world(sim, db, rx));
     let app = App { commands: commands.clone(), next_id: Default::default() };
-    let router = Router::new().route("/ws", get(ws)).fallback_service(ServeDir::new(web)).with_state(app);
+    let router = Router::new().route("/ws", get(ws)).nest_service("/models", ServeDir::new(models)).fallback_service(ServeDir::new(web)).with_state(app);
 
     println!("open http://{bind}  (Ctrl+C saves and quits)");
     tokio::select! {

@@ -1,6 +1,7 @@
 // The client only draws what the server says and sends key presses.
 import * as THREE from 'three';
-import type { Activity, Building, ClientMsg, ServerMsg } from '../../shared/protocol';
+import type { Activity, Building, ClientMsg, PersonView, ServerMsg } from '../../shared/protocol';
+import { box, carMesh, gem, loadModels, mat, personMesh, type CarMesh, type PersonMesh } from './models';
 
 type Snapshot = Extract<ServerMsg, { type: 'snapshot' }>;
 
@@ -12,7 +13,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 500);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.2, 500);
 const fog = new THREE.Fog(0x88aacc, 60, 190);
 scene.fog = fog;
 const sky = new THREE.Color();
@@ -32,13 +33,6 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-const mat = (color: number) => new THREE.MeshLambertMaterial({ color, flatShading: true });
-const box = (w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0) => {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
-  m.position.set(x, y, z);
-  return m;
-};
-
 function label(text: string, y: number) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 48;
@@ -56,6 +50,7 @@ function label(text: string, y: number) {
 }
 
 const windows: THREE.MeshLambertMaterial[] = [];
+const walls: THREE.Box3[] = [];
 let buildings: Building[] = [];
 
 function buildCity(size: number, list: Building[]) {
@@ -71,6 +66,7 @@ function buildCity(size: number, list: Building[]) {
   for (const b of list) {
     const group = new THREE.Group();
     group.add(box(b.w, b.h, b.d, b.color, 0, b.h / 2, 0));
+    walls.push(new THREE.Box3(new THREE.Vector3(b.x - b.w / 2 - 0.3, 0, b.z - b.d / 2 - 0.3), new THREE.Vector3(b.x + b.w / 2 + 0.3, b.h + 0.5, b.z + b.d / 2 + 0.3)));
     group.add(box(b.w + 0.4, 0.35, b.d + 0.4, 0x4a3a36, 0, b.h + 0.17, 0));
     const glass = new THREE.MeshLambertMaterial({ color: 0x334455, emissive: 0x000000 });
     windows.push(glass);
@@ -93,23 +89,26 @@ const activityColor: Record<Activity, number> = {
   wander: 0x5ec26a, work: 0x4a86e8, eat: 0xf0a030, sleep: 0x8a6ad0, shelter: 0xaab4bc,
 };
 
-interface Person { group: THREE.Group; body: THREE.Mesh; umbrella: THREE.Mesh; target: THREE.Vector3 }
+interface Person extends PersonMesh { umbrella: THREE.Mesh; target: THREE.Vector3 }
 
-function person(color: number): Person {
-  const group = new THREE.Group();
-  const body = box(0.7, 1.1, 0.45, color, 0, 0.75, 0);
-  group.add(body, box(0.45, 0.45, 0.45, 0xe8b890, 0, 1.55, 0));
+function person(): Person {
+  const mesh = personMesh();
   const umbrella = new THREE.Mesh(new THREE.ConeGeometry(0.8, 0.35, 7), mat(0xc03848));
   umbrella.position.y = 2.2;
   umbrella.visible = false;
-  group.add(umbrella);
-  scene.add(group);
-  return { group, body, umbrella, target: new THREE.Vector3() };
+  mesh.group.add(umbrella);
+  scene.add(mesh.group);
+  return { ...mesh, umbrella, target: new THREE.Vector3() };
 }
 
+interface Car extends CarMesh { target: THREE.Vector3; heading: number; open: boolean }
+
 const npcs: Person[] = [];
-const players = new Map<number, Person>();
+const cars: Car[] = [];
 const crates: THREE.Mesh[] = [];
+const paint = [0xb83a3a, 0x3a62b8, 0xd8d8d0, 0x2f7a52, 0xc8a030, 0x6a6a74, 0x7a3a78, 0x2a8a98, 0xc86a2a, 0x39394a];
+/** One gem per connected viewer, with their name under it. */
+const gems = new Map<number, THREE.Group>();
 
 const beacon = new THREE.Mesh(
   new THREE.CylinderGeometry(1.1, 1.1, 14, 8, 1, true),
@@ -138,7 +137,7 @@ const log: string[] = [];
 
 /** Returns true if the message actually went out. */
 function send(m: ClientMsg): boolean {
-  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket?.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify(m));
   return true;
 }
@@ -150,6 +149,9 @@ function connect() {
   socket.onclose = () => {
     $('status').textContent = 'Disconnected. Retrying…';
     lastSent = '';
+    gems.forEach((g) => scene.remove(g));
+    gems.clear();
+    latest = you = undefined;
     setTimeout(connect, 1500);
   };
 }
@@ -167,36 +169,50 @@ function handle(m: ServerMsg) {
     you = m;
     drawStatus();
   } else if (m.type === 'event') {
-    log.push(m.text);
-    if (log.length > 4) log.shift();
-    $('log').innerHTML = log.map(esc).join('<br>');
+    say(m.text);
   } else {
     drawInspector(m);
   }
 }
 
+function say(text: string) {
+  log.push(text);
+  if (log.length > 4) log.shift();
+  $('log').innerHTML = log.map(esc).join('<br>');
+}
+
 function apply(s: Snapshot) {
   const first = !latest;
   latest = s;
-  s.npcs.forEach(([x, z, activity, inside], i) => {
-    const p = (npcs[i] ??= person(0xffffff));
+  s.npcs.forEach(([x, z, activity, hidden], i) => {
+    const p = (npcs[i] ??= person());
     p.target.set(x, 0, z);
     if (!p.group.visible || first) p.group.position.copy(p.target);
-    p.group.visible = !inside;
-    (p.body.material as THREE.MeshLambertMaterial).color.setHex(activityColor[activity]);
+    p.group.visible = !hidden;
+    p.tint.color.setHex(activityColor[activity]);
     p.umbrella.visible = s.weather === 'rain';
   });
-  const present = new Set(s.players.map((p) => p.id));
-  for (const [id, p] of players) if (!present.has(id)) { scene.remove(p.group); players.delete(id); }
-  for (const q of s.players) {
-    let p = players.get(q.id);
-    if (!p) {
-      p = person(q.id === myId ? 0xff3355 : 0xffd040);
-      p.group.add(label(q.name, 2.9));
-      p.group.position.set(q.x, 0, q.z);
-      players.set(q.id, p);
+  s.cars.forEach(([x, z, heading, open, engine], i) => {
+    let c = cars[i];
+    if (!c) {
+      c = cars[i] = { ...carMesh(paint[i % paint.length]), target: new THREE.Vector3(), heading, open };
+      c.group.position.set(x, 0, z);
+      c.group.rotation.y = heading;
+      scene.add(c.group);
     }
-    p.target.set(q.x, 0, q.z);
+    c.target.set(x, 0, z);
+    c.heading = heading;
+    c.open = open;
+    c.lamps?.emissive.setHex(engine ? 0xffee99 : 0x000000);
+  });
+  const present = new Set(s.viewers.map((v) => v.id));
+  for (const [id, g] of gems) if (!present.has(id)) { scene.remove(g); gems.delete(id); }
+  for (const v of s.viewers) {
+    if (gems.has(v.id)) continue;
+    const g = gem(v.id === myId ? 0xffa820 : 0x30c8d8);
+    if (v.id !== myId) g.add(label(v.name, 0.9));
+    gems.set(v.id, g);
+    scene.add(g);
   }
   s.crates.forEach(([x, y, z, qx, qy, qz, qw], i) => {
     if (!crates[i]) scene.add((crates[i] = box(1, 1, 1, 0xa9773f)));
@@ -212,12 +228,14 @@ function drawStatus() {
   if (!latest || !you) return;
   const h = Math.floor(latest.hour), min = Math.floor((latest.hour - h) * 60);
   const time = `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
-  const job = you.delivery === null ? 'none (visit the depot)' : `parcel for ${buildings[you.delivery].name}`;
+  const p = you.person;
+  const parcel = you.delivery === null ? 'none' : `parcel for ${buildings[you.delivery].name}`;
+  const where = you.car
+    ? `Engine ${you.car.engine ? 'on' : 'off'} · <b>${you.car.gear}</b> · ${Math.round(Math.abs(you.car.speed) * 3.6)} km/h`
+    : you.inside ? `Inside ${esc(you.inside)}` : 'On foot';
   const html = `<b>Day ${latest.day} · ${time} · ${latest.weather}</b><br>
-    ${esc(myName)} · $${you.wallet.toFixed(0)}<br>
-    Hunger ${bar(you.hunger)}<br>Job: ${esc(job)}<br>
-    Outdoors: ${latest.npcs.filter((n) => !n[3]).length} of ${latest.npcs.length}<br>
-    Stock: ${latest.stock.map(([n, q]) => `${esc(n)} ${q}`).join(', ')}<br>`;
+    You are <b>${esc(p.name)}</b><br>$${p.money.toFixed(0)} · ${esc(parcel)}<br>
+    Hunger ${bar(p.hunger)}<br>Energy ${bar(p.energy)}<br>${where}<br>`;
   let text = $('status').querySelector('div');
   if (!text) {
     // Buttons are created once so redraws do not swallow clicks.
@@ -234,78 +252,209 @@ function drawStatus() {
   text.innerHTML = html;
   for (const b of $('status').querySelectorAll('button'))
     b.classList.toggle('on', Number(b.dataset.speed) === latest.speed);
+  $('mind').innerHTML = `<em>“${esc(p.thought)}”</em><br>Home: ${esc(p.home)}<br>Job: ${esc(p.job)}<br>${story(p)}`;
 }
 
-function drawInspector(n: Extract<ServerMsg, { type: 'npc' }>) {
+function story(p: PersonView) {
+  const list = (items: string[], none: string) => `<ul>${(items.length ? items : [none]).map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`;
+  return `People:${list(p.friends.map(([f, v]) => `${f} (${v.toFixed(0)})`), 'nobody yet')}
+    Remembers:${list([...p.memory].reverse(), 'nothing yet')}`;
+}
+
+const inspectorText = $('inspector').querySelector('div')!;
+const possessButton = $('inspector').querySelector('button')!;
+
+function closeInspector() {
+  selected = -1;
+  $('inspector').style.display = 'none';
+}
+
+function possess() {
+  if (selected < 0) return;
+  send({ type: 'possess', id: selected });
+  closeInspector();
+}
+possessButton.onclick = () => { possess(); possessButton.blur(); };
+
+function drawInspector(n: PersonView) {
   if (n.id !== selected) return;
   $('inspector').style.display = 'block';
-  $('inspector').innerHTML = `<b>${esc(n.name)}</b> (${n.activity})<br>
+  possessButton.style.display = n.possessed ? 'none' : '';
+  inspectorText.innerHTML = `<b>${esc(n.name)}</b> (${n.activity})<br><em>“${esc(n.thought)}”</em><br>
     Hunger ${bar(n.hunger)}<br>Energy ${bar(n.energy)}<br>$${n.money.toFixed(0)}<br>
-    Home: ${esc(n.home)}<br>Job: ${esc(n.job)}<br>
-    Friends:<ul>${n.friends.map(([f, v]) => `<li>${esc(f)} (${v.toFixed(0)})</li>`).join('') || '<li>none yet</li>'}</ul>
-    Memory:<ul>${[...n.memory].reverse().map((m) => `<li>${esc(m)}</li>`).join('') || '<li>nothing yet</li>'}</ul>`;
+    Home: ${esc(n.home)}<br>Job: ${esc(n.job)}<br>${story(n)}`;
 }
 setInterval(() => selected >= 0 && send({ type: 'inspect', id: selected }), 500);
 
-// ---- input ----
+// ---- input and camera ----
 const keys = new Set<string>();
-let yaw = 0, zoom = 38, lastSent = '';
+const views = ['third person', 'through their eyes', 'whole town'] as const;
+let view = 0;
+let yaw = 0, pitch = 0.35, zoom = 9, lastSent = '', lastDrag = 0;
 addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   keys.add(e.code);
-  if (e.code === 'KeyE' && !e.repeat) send({ type: 'interact' });
-  if (e.code === 'Escape') { selected = -1; $('inspector').style.display = 'none'; }
+  if (e.repeat) return;
+  if (e.code === 'KeyE') send({ type: 'interact' });
+  if (e.code === 'KeyF') send({ type: 'engine' });
+  if (e.code === 'KeyG') send({ type: 'shift' });
+  if (e.code === 'KeyP') possess();
+  if (e.code === 'KeyV') { view = (view + 1) % views.length; say(`Camera: ${views[view]}`); }
+  if (e.code === 'Escape') closeInspector();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
-addEventListener('wheel', (e) => (zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.02, 10, 90)), { passive: true });
+addEventListener('wheel', (e) => (zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.01, 3, 25)), { passive: true });
 
 const ray = new THREE.Raycaster();
-renderer.domElement.addEventListener('click', (e) => {
+const canvas = renderer.domElement;
+let press: { x: number; y: number; moved: number } | undefined;
+canvas.addEventListener('pointerdown', (e) => {
+  press = { x: e.clientX, y: e.clientY, moved: 0 };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!press) return;
+  const dx = e.clientX - press.x, dy = e.clientY - press.y;
+  press.x = e.clientX;
+  press.y = e.clientY;
+  press.moved += Math.abs(dx) + Math.abs(dy);
+  if (press.moved < 5) return;
+  yaw -= dx * 0.006;
+  pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, -0.5, 1.3);
+  lastDrag = performance.now();
+});
+canvas.addEventListener('pointercancel', () => (press = undefined));
+canvas.addEventListener('pointerup', (e) => {
+  const click = press && press.moved < 5;
+  press = undefined;
+  if (!click) return;
   ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
   // Pick the visible person closest to the click ray; forgiving for small targets.
+  const mine = latest?.viewers.find((v) => v.id === myId)?.person;
   let best = -1, bestDistance = 1.2;
   npcs.forEach((p, i) => {
-    if (!p.group.visible) return;
+    if (!p.group.visible || i === mine) return;
     const d = ray.ray.distanceToPoint(p.group.position.clone().setY(1));
     if (d < bestDistance) { best = i; bestDistance = d; }
   });
+  if (best < 0) return closeInspector();
   selected = best;
-  if (best < 0) $('inspector').style.display = 'none';
-  else send({ type: 'inspect', id: best });
+  send({ type: 'inspect', id: best });
 });
 
-function sendMovement() {
-  const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-  const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-  // Rotate by the camera's heading so W always means "away from the camera".
-  const x = +(-Math.sin(yaw) * forward + Math.cos(yaw) * right).toFixed(3);
-  const z = +(-Math.cos(yaw) * forward - Math.sin(yaw) * right).toFixed(3);
-  const key = `${x},${z}`;
-  if (key !== lastSent && send({ type: 'input', x, z })) lastSent = key;
+function sendControls() {
+  const axis = (plus: string, minus: string) => Number(keys.has(plus)) - Number(keys.has(minus));
+  let message: ClientMsg;
+  if (you?.car) {
+    message = { type: 'drive', throttle: Number(keys.has('KeyW')), brake: Number(keys.has('KeyS')), steer: axis('KeyD', 'KeyA'), handbrake: keys.has('Space') };
+  } else {
+    // Rotate by the camera's heading so W always means "away from the camera".
+    const forward = axis('KeyW', 'KeyS'), right = axis('KeyD', 'KeyA');
+    message = {
+      type: 'walk',
+      x: +(-Math.sin(yaw) * forward + Math.cos(yaw) * right).toFixed(2),
+      z: +(-Math.cos(yaw) * forward - Math.sin(yaw) * right).toFixed(2),
+    };
+  }
+  // Include who you are, so keys still held after a switch are sent to the new body.
+  const key = JSON.stringify([message, you?.person.id]);
+  if (key !== lastSent && send(message)) lastSent = key;
+}
+
+/** Shorten the camera boom so a building never sits between you and the camera. */
+const boom = new THREE.Ray(), hit = new THREE.Vector3();
+function clearDistance(from: THREE.Vector3, direction: THREE.Vector3, wanted: number) {
+  boom.set(from, direction);
+  let best = wanted;
+  for (const wall of walls)
+    if (!wall.containsPoint(from) && boom.intersectBox(wall, hit)) best = Math.min(best, from.distanceTo(hit) - 0.2);
+  return Math.max(best, 1.2);
 }
 
 // ---- frame loop ----
 const clock = new THREE.Clock();
 const night = new THREE.Color(0x0c1230), day = new THREE.Color(0x8fbbe0), grey = new THREE.Color(0x77808a);
-const focus = new THREE.Vector3();
+const focus = new THREE.Vector3(), head = new THREE.Vector3(), direction = new THREE.Vector3();
+let focusedPerson = -1;
+
+/** Where a person is right now: their body, their car, or the door they went through. */
+function whereabouts(i: number): { at: THREE.Vector3; height: number } {
+  const p = npcs[i];
+  if (you && you.person.id === i && you.car) return { at: cars[you.car.index].group.position, height: 2.3 };
+  if (p.group.visible) return { at: p.group.position, height: 2.4 };
+  const car = cars.find((c) => c.target.distanceTo(p.target) < 0.3);
+  return car ? { at: car.group.position, height: 2.3 } : { at: p.target, height: 2.4 };
+}
+
+function updateCamera(dt: number, blend: number) {
+  const mine = latest?.viewers.find((v) => v.id === myId)?.person;
+  if (mine === undefined) return;
+  const { at } = whereabouts(mine);
+  // Cut straight to a newly possessed person instead of flying across town.
+  if (mine !== focusedPerson) { focus.copy(at); focusedPerson = mine; }
+  focus.lerp(at, blend);
+
+  const car = you?.car && you.person.id === mine ? cars[you.car.index] : undefined;
+  if (car && performance.now() - lastDrag > 1500) {
+    // Settle in behind the car unless the player is looking around.
+    const behind = car.group.rotation.y + Math.PI;
+    yaw += Math.atan2(Math.sin(behind - yaw), Math.cos(behind - yaw)) * Math.min(1, dt * 4);
+  }
+  yaw += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * 2;
+
+  npcs[mine].group.visible &&= view !== 1;
+  if (view === 1) {
+    camera.position.set(focus.x, car ? 1.38 : 1.65, focus.z);
+    camera.lookAt(focus.x - Math.sin(yaw) * Math.cos(pitch - 0.3), camera.position.y - Math.sin(pitch - 0.3), focus.z - Math.cos(yaw) * Math.cos(pitch - 0.3));
+    return;
+  }
+  const wanted = view === 2 ? zoom * 8 : zoom + (car ? 3 : 0);
+  let elevation = view === 2 ? 0.95 : THREE.MathUtils.clamp(pitch, 0.05, 1.3);
+  head.set(focus.x, 1.7, focus.z);
+  const aim = () => direction.set(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation));
+  let distance = wanted;
+  if (view === 0) {
+    // With a wall behind you, rise over it rather than crushing into the character's head.
+    distance = clearDistance(head, aim(), wanted);
+    while (distance < Math.min(wanted, 5) && elevation < 1.3) {
+      elevation = Math.min(1.3, elevation + 0.1);
+      distance = clearDistance(head, aim(), wanted);
+    }
+  }
+  aim();
+  camera.position.copy(head).addScaledVector(direction, distance);
+  camera.lookAt(head);
+}
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  yaw += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * dt * 2;
-  sendMovement();
+  sendControls();
 
   const blend = 1 - Math.exp(-dt * 14);
-  for (const p of [...npcs, ...players.values()]) {
+  for (const p of npcs) {
     const before = p.group.position.clone();
     p.group.position.lerp(p.target, blend);
     const move = p.group.position.clone().sub(before);
     if (move.lengthSq() > 1e-5) p.group.rotation.y = Math.atan2(move.x, move.z);
   }
-
-  const me = players.get(myId);
-  if (me) focus.lerp(me.group.position, blend);
-  camera.position.set(focus.x + Math.sin(yaw) * zoom, zoom * 0.85, focus.z + Math.cos(yaw) * zoom);
-  camera.lookAt(focus.x, 1, focus.z);
+  for (const c of cars) {
+    c.group.position.lerp(c.target, blend);
+    const turn = c.heading - c.group.rotation.y;
+    c.group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
+    if (c.door) c.door.rotation.y = THREE.MathUtils.lerp(c.door.rotation.y, c.open ? -1.15 : 0, blend * 0.6);
+  }
+  // In first person your own body is hidden; restore it before deciding again.
+  npcs.forEach((p, i) => (p.group.visible = latest ? !latest.npcs[i][3] : false));
+  updateCamera(dt, blend);
+  for (const v of latest?.viewers ?? []) {
+    const g = gems.get(v.id);
+    if (!g || !npcs[v.person]) continue;
+    const { at, height } = whereabouts(v.person);
+    g.position.set(at.x, height + 0.35 + Math.sin(clock.elapsedTime * 2.5) * 0.08, at.z);
+    g.rotation.y += dt * 1.8;
+    g.visible = !(v.id === myId && view === 1);
+  }
 
   if (latest) {
     // 0 at night, 1 in daylight, with dawn 5-7 and dusk 18-20.
@@ -332,4 +481,5 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
-connect();
+// Models first, so people and cars are built with them.
+loadModels(say).then(connect);
