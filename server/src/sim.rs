@@ -1,6 +1,7 @@
 //! The authoritative world: NPC needs and schedules, economy, weather, physics.
 //! No networking here, so it can be tested on its own.
-use crate::cars::{parking_spots, Car, Controls, Door, Gear, CAR_COUNT, DOOR_TIME};
+use crate::cars::{parking_spots, Car, Controls, Door, Gear, Impact, CAR_COUNT, DOOR_TIME};
+use crate::destruct::{self, Broken, Structure};
 use crate::city::{cell_pos, pos_cell, City, Kind, Rng, CELL, GRID};
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,15 @@ pub const DELIVERY_PAY: f32 = 30.0;
 /// Per shop, refilled at 6:00.
 const SHOP_STOCK: u32 = 40;
 const REACH: f32 = 3.0;
+/// Demolition charge: price, fuse, and how far it reaches.
+pub const CHARGE_PRICE: f32 = 40.0;
+const FUSE: f32 = 3.0;
+const BLAST_RADIUS: f32 = 6.5;
+const BLAST_ENERGY: f32 = 900.0;
+/// How far a blast throws people and crates.
+const BLAST_PUSH: f32 = 11.0;
+/// Most rubble chunks kept in the world; the oldest are removed first.
+pub const DEBRIS_CAP: usize = 600;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,6 +94,8 @@ pub struct Npc {
     pub pilot: Option<u32>,
     /// Car they are sitting in.
     pub car: Option<usize>,
+    /// Seconds left knocked down; they cannot move meanwhile.
+    stun: f32,
 }
 
 /// A connected person watching the world through one of its residents.
@@ -91,6 +103,21 @@ pub struct Viewer {
     pub name: String,
     pub person: usize,
     walk: (f32, f32),
+    /// Last direction walked, for placing charges.
+    face: (f32, f32),
+}
+
+/// A loose chunk of rubble.
+pub struct Debris {
+    pub id: u32,
+    pub body: RigidBodyHandle,
+    pub color: u32,
+}
+
+struct Charge {
+    x: f32,
+    z: f32,
+    left: f32,
 }
 
 pub struct Sim {
@@ -103,6 +130,18 @@ pub struct Sim {
     pub viewers: BTreeMap<u32, Viewer>,
     /// Who each name was last possessing.
     pub bookmarks: BTreeMap<String, usize>,
+    pub structures: Vec<Structure>,
+    pub ruined: Vec<bool>,
+    pub debris: VecDeque<Debris>,
+    next_debris: u32,
+    /// Cells scheduled to fall: (building, cell, ticks to go).
+    falling: Vec<(usize, usize, u16)>,
+    charges: Vec<Charge>,
+    /// Cells removed since the last snapshot.
+    cell_events: Vec<(usize, usize)>,
+    /// Recent blasts: (id, position, tick).
+    blasts: Vec<(u32, [f32; 3], u64)>,
+    blast_count: u32,
     crates: Vec<RigidBodyHandle>,
     /// Stock per building (only shops use it).
     pub stock: Vec<u32>,
@@ -115,7 +154,7 @@ pub struct Sim {
 
 fn walker(physics: &mut PhysicsWorld, x: f32, z: f32) -> RigidBodyHandle {
     let body = RigidBodyBuilder::dynamic().translation(Vector::new(x, 0.9, z)).lock_rotations();
-    let collider = ColliderBuilder::capsule_y(0.5, 0.4).friction(0.0);
+    let collider = ColliderBuilder::capsule_y(0.5, 0.4).friction(0.0).collision_groups(destruct::walker_groups());
     physics.insert(body, collider).0
 }
 
@@ -136,7 +175,7 @@ impl Sim {
         let mut fixed = |x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32| {
             physics.insert(
                 RigidBodyBuilder::fixed().translation(Vector::new(x, y, z)),
-                ColliderBuilder::cuboid(hx, hy, hz),
+                ColliderBuilder::cuboid(hx, hy, hz).collision_groups(destruct::static_groups()),
             );
         };
         fixed(0.0, -0.5, 0.0, half, 0.5, half);
@@ -144,9 +183,7 @@ impl Sim {
             fixed(s * (half + 0.5), 2.0, 0.0, 0.5, 2.0, half);
             fixed(0.0, 2.0, s * (half + 0.5), half, 2.0, 0.5);
         }
-        for b in &city.buildings {
-            fixed(b.x, b.h / 2.0, b.z, b.w / 2.0, b.h / 2.0, b.d / 2.0);
-        }
+        let structures: Vec<Structure> = city.buildings.iter().map(|b| Structure::build(b, &mut physics)).collect();
 
         let crates = (0..CRATES)
             .map(|_| {
@@ -159,7 +196,7 @@ impl Sim {
                 physics
                     .insert(
                         RigidBodyBuilder::dynamic().translation(Vector::new(x, 0.5, z)).linear_damping(0.5),
-                        ColliderBuilder::cuboid(0.5, 0.5, 0.5).density(0.3),
+                        ColliderBuilder::cuboid(0.5, 0.5, 0.5).density(0.3).collision_groups(destruct::crate_groups()),
                     )
                     .0
             })
@@ -201,6 +238,7 @@ impl Sim {
                     stuck: 0.0,
                     last_dist: f32::MAX,
                     chat_cooldown: 0.0,
+                    stun: 0.0,
                     pilot: None,
                     car: None,
                 }
@@ -231,6 +269,15 @@ impl Sim {
             cars,
             viewers: BTreeMap::new(),
             bookmarks: BTreeMap::new(),
+            ruined: vec![false; structures.len()],
+            structures,
+            debris: VecDeque::new(),
+            next_debris: 0,
+            falling: Vec::new(),
+            charges: Vec::new(),
+            cell_events: Vec::new(),
+            blasts: Vec::new(),
+            blast_count: 0,
             crates,
             stock,
             minutes: 7.0 * 60.0,
@@ -254,7 +301,7 @@ impl Sim {
         self.minutes += MINUTES_PER_TICK as f64;
         if before < 6.0 && self.hour() >= 6.0 {
             for (i, b) in self.city.buildings.iter().enumerate() {
-                if b.kind == Kind::Shop {
+                if b.kind == Kind::Shop && !self.ruined[i] {
                     self.stock[i] = SHOP_STOCK;
                 }
             }
@@ -285,6 +332,7 @@ impl Sim {
         }
         self.step_viewers();
         self.step_cars();
+        self.step_destruction();
 
         self.physics.step();
 
@@ -307,7 +355,7 @@ impl Sim {
                 Some(b) if b == n.data.job => Activity::Work,
                 _ => Activity::Wander,
             };
-            if n.inside.is_some() || n.car.is_some() {
+            if n.inside.is_some() || n.car.is_some() || n.stun > 0.0 {
                 continue;
             }
             let busy = self.cars.iter().any(|c| matches!(c.door, Door::GettingIn(i, _) if i == v.person));
@@ -335,7 +383,9 @@ impl Sim {
                     self.step_out(i, c);
                 }
             }
-            self.cars[c].drive(&mut self.physics, dt);
+            if let Some(impact) = self.cars[c].drive(&mut self.physics, dt) {
+                self.ram(c, impact);
+            }
         }
     }
 
@@ -374,6 +424,7 @@ impl Sim {
         let m = MINUTES_PER_TICK;
         let asleep = n.data.activity == Activity::Sleep && n.inside.is_some();
         n.chat_cooldown = (n.chat_cooldown - m).max(0.0);
+        n.stun = (n.stun - m).max(0.0);
         n.data.hunger = (n.data.hunger + if asleep { 0.04 } else { 0.11 } * m).min(100.0);
         n.data.energy = (n.data.energy + if asleep { 0.22 } else { -0.07 } * m).clamp(0.0, 100.0);
         if n.data.activity == Activity::Work && n.inside == Some(n.data.job) {
@@ -477,6 +528,9 @@ impl Sim {
     }
 
     fn act(&mut self, i: usize) {
+        if self.npcs[i].stun > 0.0 {
+            return;
+        }
         if let Some(b) = self.npcs[i].inside {
             if self.npcs[i].data.activity == Activity::Eat {
                 self.eat(i, b);
@@ -575,6 +629,254 @@ impl Sim {
         }
     }
 
+    // ---- destruction ----
+
+    /// Move scheduled collapses and fuses forward one tick.
+    fn step_destruction(&mut self) {
+        let dt = 1.0 / TICK_HZ;
+        let mut ready: Vec<(usize, usize)> = Vec::new();
+        self.falling.retain_mut(|(b, i, t)| {
+            if *t > 0 {
+                *t -= 1;
+                true
+            } else {
+                ready.push((*b, *i));
+                false
+            }
+        });
+        if !ready.is_empty() {
+            let mut touched = Vec::new();
+            for (b, i) in ready {
+                if let Some(broken) = self.structures[b].drop_cell(b, i, &mut self.physics) {
+                    self.emit(broken, None);
+                    if !touched.contains(&b) {
+                        touched.push(b);
+                    }
+                }
+            }
+            for b in touched {
+                self.after_damage(b);
+            }
+        }
+        let mut blow = Vec::new();
+        self.charges.retain_mut(|c| {
+            c.left -= dt;
+            if c.left <= 0.0 {
+                blow.push((c.x, c.z));
+            }
+            c.left > 0.0
+        });
+        for (x, z) in blow {
+            self.detonate(x, 0.8, z);
+        }
+        let now = self.tick;
+        self.blasts.retain(|b| now - b.2 < 90);
+    }
+
+    /// Rubble for a removed cell. `from` (x, y, z, reach) makes it fly outward.
+    fn emit(&mut self, broken: Broken, from: Option<(f32, f32, f32, f32)>) {
+        self.cell_events.push((broken.building, broken.index));
+        let color = self.structures[broken.building].color;
+        let (x, y, z) = broken.pos;
+        if self.debris.len() >= DEBRIS_CAP {
+            if let Some(old) = self.debris.pop_front() {
+                self.physics.remove_body_with_colliders(old.body, true);
+            }
+        }
+        let body = RigidBodyBuilder::dynamic()
+            .translation(Vector::new(x, y, z))
+            .linear_damping(0.2)
+            .angular_damping(0.6);
+        let collider = ColliderBuilder::cuboid(0.35, 0.35, 0.35)
+            .density(1.0)
+            .friction(0.8)
+            .restitution(0.1)
+            .collision_groups(destruct::debris_groups());
+        let handle = self.physics.insert(body, collider).0;
+        if let Some((fx, fy, fz, reach)) = from {
+            let (dx, dy, dz) = (x - fx, y - fy, z - fz);
+            let d = (dx * dx + dy * dy + dz * dz).sqrt().max(0.2);
+            let speed = 3.0 + 9.0 * (1.0 - d / reach).clamp(0.0, 1.0);
+            let spin = (self.rng.float() - 0.5) * 8.0;
+            let b = &mut self.physics.bodies[handle];
+            b.set_linvel(Vector::new(dx / d * speed, dy / d * speed + 3.0, dz / d * speed), true);
+            b.set_angvel(Vector::new(spin, spin * 0.5, -spin), true);
+        }
+        self.next_debris += 1;
+        self.debris.push_back(Debris { id: self.next_debris, body: handle, color });
+    }
+
+    /// After cells were removed: find what lost its support, schedule it, check for ruin.
+    fn after_damage(&mut self, b: usize) {
+        for i in self.structures[b].settle() {
+            // Tumbling down over about a second, not all in one frame.
+            let delay = 3 + self.rng.range(25) as u16;
+            self.falling.push((b, i, delay));
+        }
+        if !self.ruined[b] && self.structures[b].ruined() {
+            self.ruined[b] = true;
+            self.on_ruin(b);
+        }
+    }
+
+    fn on_ruin(&mut self, b: usize) {
+        let name = self.city.buildings[b].name.clone();
+        self.stock[b] = 0;
+        let homes: Vec<usize> = self.city.of_kind(Kind::Home).into_iter().filter(|&h| !self.ruined[h]).collect();
+        let jobs: Vec<usize> = (0..self.city.buildings.len())
+            .filter(|&j| self.city.buildings[j].kind != Kind::Home && !self.ruined[j])
+            .collect();
+        for i in 0..self.npcs.len() {
+            if self.npcs[i].inside == Some(b) {
+                self.leave_building(i, b);
+                self.npcs[i].stun = 2.0;
+                self.npcs[i].data.remember(format!("Escaped as {name} collapsed"));
+            }
+            if self.npcs[i].data.home == b && !homes.is_empty() {
+                let new = homes[self.rng.range(homes.len())];
+                self.npcs[i].data.home = new;
+                self.npcs[i].data.remember(format!("Lost their home when {name} fell"));
+            }
+            if self.npcs[i].data.job == b && !jobs.is_empty() {
+                let new = jobs[self.rng.range(jobs.len())];
+                self.npcs[i].data.job = new;
+                self.npcs[i].data.remember(format!("Lost their job when {name} fell"));
+            }
+            if self.npcs[i].data.delivery == Some(b) {
+                self.npcs[i].data.delivery = None;
+            }
+            if self.npcs[i].target == Some(b) {
+                self.npcs[i].target = None;
+                self.npcs[i].path.clear();
+            }
+        }
+    }
+
+    /// A car stopped hard: break whatever it hit.
+    fn ram(&mut self, c: usize, impact: Impact) {
+        let at = (impact.x, 0.9, impact.z);
+        let radius = 1.6 + 0.1 * impact.lost;
+        let energy = impact.lost * impact.lost * 6.0;
+        let mut any = false;
+        for b in 0..self.structures.len() {
+            let broken = self.structures[b].damage_sphere(b, at, radius, energy, &mut self.physics);
+            if broken.is_empty() {
+                continue;
+            }
+            any = true;
+            for piece in broken {
+                self.emit(piece, Some((at.0, at.1, at.2, radius + 2.0)));
+            }
+            self.after_damage(b);
+        }
+        if any {
+            // It keeps some of its momentum when it goes through.
+            self.cars[c].set_speed(&mut self.physics, impact.before * 0.55);
+        }
+    }
+
+    /// Spherical blast at a point.
+    pub fn detonate(&mut self, x: f32, y: f32, z: f32) {
+        self.blast_count += 1;
+        self.blasts.push((self.blast_count, [x, y, z], self.tick));
+        for b in 0..self.structures.len() {
+            let broken = self.structures[b].damage_sphere(b, (x, y, z), BLAST_RADIUS, BLAST_ENERGY, &mut self.physics);
+            if broken.is_empty() {
+                continue;
+            }
+            for piece in broken {
+                self.emit(piece, Some((x, y, z, BLAST_RADIUS)));
+            }
+            self.after_damage(b);
+        }
+        // Knock people and crates over.
+        for i in 0..self.npcs.len() {
+            let n = &mut self.npcs[i];
+            if n.inside.is_some() || n.car.is_some() {
+                continue;
+            }
+            let (dx, dz) = (n.data.x - x, n.data.z - z);
+            let d = dx.hypot(dz).max(0.3);
+            if d < BLAST_PUSH {
+                let push = 10.0 * (1.0 - d / BLAST_PUSH);
+                n.stun = 1.5;
+                n.data.remember("Was knocked down by an explosion".into());
+                n.path.clear();
+                self.physics.bodies[n.body].set_linvel(Vector::new(dx / d * push, 3.0, dz / d * push), true);
+            }
+        }
+        for &h in &self.crates {
+            let b = &mut self.physics.bodies[h];
+            let t = b.translation();
+            let (dx, dy, dz) = (t.x - x, t.y - y, t.z - z);
+            let d = (dx * dx + dy * dy + dz * dz).sqrt().max(0.3);
+            if d < BLAST_PUSH {
+                let push = 14.0 * (1.0 - d / BLAST_PUSH);
+                b.set_linvel(Vector::new(dx / d * push, dy / d * push + 4.0, dz / d * push), true);
+            }
+        }
+    }
+
+    /// Plant a charge a few metres in front of whoever the viewer is possessing.
+    pub fn place_charge(&mut self, id: u32) -> String {
+        let Some(v) = self.viewers.get(&id) else { return String::new() };
+        let (i, face) = (v.person, v.face);
+        let n = &self.npcs[i];
+        if n.car.is_some() || n.inside.is_some() {
+            return "Get out and stand outside to plant a charge.".into();
+        }
+        if n.data.money < CHARGE_PRICE {
+            return format!("A demolition charge costs ${CHARGE_PRICE}.");
+        }
+        if self.charges.len() >= 4 {
+            return "Too many charges already planted.".into();
+        }
+        let (x, z) = (n.data.x + face.0 * 2.5, n.data.z + face.1 * 2.5);
+        let half = GRID as f32 * CELL / 2.0 - 1.0;
+        let d = &mut self.npcs[i].data;
+        d.money -= CHARGE_PRICE;
+        d.remember("Planted a demolition charge".into());
+        self.charges.push(Charge { x: x.clamp(-half, half), z: z.clamp(-half, half), left: FUSE });
+        format!("Charge planted. {FUSE:.0} seconds. Run!")
+    }
+
+    /// Test and tool helper: knock out cells of one building and let the rest react.
+    pub fn demolish_where(&mut self, b: usize, pred: &dyn Fn(usize, usize, usize) -> bool) -> usize {
+        let broken = self.structures[b].knock_out(b, pred, &mut self.physics);
+        let n = broken.len();
+        for piece in broken {
+            self.emit(piece, None);
+        }
+        self.after_damage(b);
+        n
+    }
+
+    pub fn awake_debris(&self) -> usize {
+        self.debris.iter().filter(|d| !self.physics.bodies[d.body].is_sleeping()).count()
+    }
+
+    pub fn launch_car(&mut self, c: usize, x: f32, z: f32, heading: f32, speed: f32) {
+        self.cars[c].place(&mut self.physics, x, z, heading);
+        self.cars[c].set_speed(&mut self.physics, speed);
+    }
+
+    fn debris_row(&self, d: &Debris) -> Value {
+        let r = |v: f32| (v * 100.0).round() / 100.0;
+        let b = &self.physics.bodies[d.body];
+        let (t, q) = (b.translation(), b.rotation());
+        json!([d.id, r(t.x), r(t.y), r(t.z), r(q.x), r(q.y), r(q.z), r(q.w), d.color])
+    }
+
+    /// Everything about the damaged world, sent now and then so clients can catch up.
+    pub fn sync_view(&self) -> Value {
+        json!({
+            "type": "sync",
+            "cells": self.structures.iter().map(|s| s.code()).collect::<Vec<_>>(),
+            "ruined": self.ruined,
+            "debris": self.debris.iter().map(|d| self.debris_row(d)).collect::<Vec<_>>(),
+        })
+    }
+
     // ---- possession ----
 
     pub fn join(&mut self, id: u32, wanted: &str) -> String {
@@ -597,7 +899,7 @@ impl Sim {
             .chain(0..self.npcs.len())
             .find(|&i| self.npcs.get(i).is_some_and(|n| n.pilot.is_none()))
             .expect("more viewers than residents");
-        self.viewers.insert(id, Viewer { name: name.clone(), person, walk: (0.0, 0.0) });
+        self.viewers.insert(id, Viewer { name: name.clone(), person, walk: (0.0, 0.0), face: (0.0, 1.0) });
         self.take_over(id, person);
         name
     }
@@ -653,8 +955,13 @@ impl Sim {
     pub fn walk(&mut self, id: u32, x: f32, z: f32) {
         if let Some(v) = self.viewers.get_mut(&id) {
             if x.is_finite() && z.is_finite() {
-                let len = x.hypot(z).max(1.0);
+                let raw = x.hypot(z);
+                let len = raw.max(1.0);
                 v.walk = (x / len, z / len);
+                // Only remember a direction when actually moving, so stopping keeps the heading.
+                if raw > 0.05 {
+                    v.face = (x / raw, z / raw);
+                }
             }
         }
     }
@@ -744,7 +1051,10 @@ impl Sim {
         if let Some(b) = door {
             let place = self.city.buildings[b].name.clone();
             let kind = self.city.buildings[b].kind;
-            let homes = self.city.of_kind(Kind::Home);
+            if self.ruined[b] {
+                return format!("{place} is a ruin.");
+            }
+            let homes: Vec<usize> = self.city.of_kind(Kind::Home).into_iter().filter(|&h| !self.ruined[h]).collect();
             let pick = homes[self.rng.range(homes.len())];
             let d = &mut self.npcs[i].data;
             if d.delivery == Some(b) {
@@ -837,14 +1147,15 @@ impl Sim {
     // ---- views sent to clients ----
 
     pub fn city_view(&self) -> Value {
-        json!({ "size": GRID as f32 * CELL, "buildings": self.city.buildings.iter().map(|b| {
+        json!({ "size": GRID as f32 * CELL, "buildings": self.city.buildings.iter().enumerate().map(|(i, b)| {
             let (dx, dz) = cell_pos(b.door);
             json!({"kind": b.kind, "name": b.name, "x": b.x, "z": b.z, "w": b.w, "d": b.d, "h": b.h,
-                   "color": b.color, "doorX": dx, "doorZ": dz})
+                   "layers": self.structures[i].layers, "color": b.color, "doorX": dx, "doorZ": dz})
         }).collect::<Vec<_>>() })
     }
 
-    pub fn snapshot(&self, speed: u32) -> Value {
+    pub fn snapshot(&mut self, speed: u32) -> Value {
+        let gone = std::mem::take(&mut self.cell_events);
         let r = |v: f32| (v * 100.0).round() / 100.0;
         json!({
             "type": "snapshot",
@@ -856,6 +1167,10 @@ impl Sim {
                 let (x, z, heading) = c.pose(&self.physics);
                 json!([r(x), r(z), r(heading), c.door != Door::Closed, c.engine])
             }).collect::<Vec<_>>(),
+            "cellsGone": gone,
+            "debris": self.debris.iter().filter(|d| !self.physics.bodies[d.body].is_sleeping()).map(|d| self.debris_row(d)).collect::<Vec<_>>(),
+            "charges": self.charges.iter().map(|c| [r(c.x), r(c.z), r(c.left)]).collect::<Vec<_>>(),
+            "blasts": self.blasts.iter().map(|b| json!([b.0, b.1[0], b.1[1], b.1[2]])).collect::<Vec<_>>(),
             "crates": self.crates.iter().map(|&h| {
                 let b = &self.physics.bodies[h];
                 let (t, q) = (b.translation(), b.rotation());
@@ -947,6 +1262,42 @@ impl Sim {
     pub fn car_motion(&self, c: usize) -> (f32, f32, f32, f32) {
         let (x, z, heading) = self.cars[c].pose(&self.physics);
         (x, z, heading, self.cars[c].speed(&self.physics))
+    }
+
+    pub fn restore_destruction(&mut self, cells: &[String], debris: &[[f32; 8]]) {
+        for (b, code) in cells.iter().enumerate().take(self.structures.len()) {
+            self.structures[b].apply_code(b, code, &mut self.physics);
+            self.ruined[b] = self.structures[b].ruined();
+            if self.ruined[b] {
+                self.stock[b] = 0;
+            }
+        }
+        for d in debris {
+            let body = RigidBodyBuilder::dynamic()
+                .translation(Vector::new(d[0], d[1], d[2]))
+                .rotation(Rotation::from_xyzw(d[3], d[4], d[5], d[6]).to_scaled_axis())
+                .linear_damping(0.2)
+                .angular_damping(0.6);
+            let collider = ColliderBuilder::cuboid(0.35, 0.35, 0.35)
+                .density(1.0)
+                .friction(0.8)
+                .restitution(0.1)
+                .collision_groups(destruct::debris_groups());
+            let handle = self.physics.insert(body, collider).0;
+            self.next_debris += 1;
+            self.debris.push_back(Debris { id: self.next_debris, body: handle, color: d[7] as u32 });
+        }
+    }
+
+    pub fn debris_saved(&self) -> Vec<[f32; 8]> {
+        self.debris
+            .iter()
+            .map(|d| {
+                let b = &self.physics.bodies[d.body];
+                let (t, q) = (b.translation(), b.rotation());
+                [t.x, t.y, t.z, q.x, q.y, q.z, q.w, d.color as f32]
+            })
+            .collect()
     }
 
     pub fn restore_npc(&mut self, i: usize, data: NpcData) {

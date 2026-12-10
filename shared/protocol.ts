@@ -5,8 +5,13 @@ export type Kind = 'home' | 'shop' | 'work' | 'depot';
 
 export interface Building {
   kind: Kind; name: string; x: number; z: number; w: number; d: number; h: number;
+  /** whole metres tall; the building is a 10 x 10 x layers grid of 1 m cells */
+  layers: number;
   color: number; doorX: number; doorZ: number;
 }
+
+/** [id, x, y, z, qx, qy, qz, qw, colour] */
+export type DebrisRow = [number, number, number, number, number, number, number, number, number];
 
 export interface PersonView {
   type: 'npc'; id: number; name: string; activity: Activity; hunger: number; energy: number;
@@ -24,6 +29,20 @@ export type ServerMsg =
       cars: [x: number, z: number, heading: number, doorOpen: boolean, engine: boolean][];
       crates: [number, number, number, number, number, number, number][];
       stock: [string, number][];
+      /** [building, cell index] removed since the last snapshot */
+      cellsGone: [number, number][];
+      /** only chunks that are moving */
+      debris: DebrisRow[];
+      charges: [x: number, z: number, secondsLeft: number][];
+      blasts: [id: number, x: number, y: number, z: number][];
+    }
+  | {
+      /** Full damage state, repeated every couple of seconds so a missed message heals. */
+      type: 'sync';
+      /** per building, one digit per cell: 0 empty, 1 wall, 2 glass, 3 roof */
+      cells: string[];
+      ruined: boolean[];
+      debris: DebrisRow[];
     }
   | {
       type: 'you'; person: PersonView; delivery: number | null; inside: string | null;
@@ -39,5 +58,6 @@ export type ClientMsg =
   | { type: 'engine' }
   | { type: 'shift' }
   | { type: 'possess'; id: number }
+  | { type: 'charge' }
   | { type: 'inspect'; id: number }
   | { type: 'speed'; value: number };

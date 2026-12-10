@@ -28,6 +28,7 @@ enum ClientMsg {
     Engine,
     Shift,
     Possess { id: usize },
+    Charge,
     Inspect { id: usize },
     Speed { value: u32 },
 }
@@ -71,6 +72,12 @@ async fn run_world(mut sim: Sim, db: String, mut commands: mpsc::Receiver<Comman
                     sim.step();
                 }
                 frame += 1;
+                if frame % 60 == 0 && !clients.is_empty() {
+                    let sync = sim.sync_view().to_string();
+                    for tx in clients.values() {
+                        let _ = tx.try_send(sync.clone());
+                    }
+                }
                 if frame % 2 == 0 && !clients.is_empty() {
                     let snapshot = sim.snapshot(effective).to_string();
                     for (id, tx) in &clients {
@@ -91,6 +98,7 @@ async fn run_world(mut sim: Sim, db: String, mut commands: mpsc::Receiver<Comman
                     let name = sim.join(id, &name);
                     let welcome = json!({"type": "welcome", "id": id, "name": name, "city": sim.city_view()});
                     let _ = tx.try_send(welcome.to_string());
+                    let _ = tx.try_send(sim.sync_view().to_string());
                     clients.insert(id, tx);
                     println!("{name} joined");
                 }
@@ -108,6 +116,7 @@ async fn run_world(mut sim: Sim, db: String, mut commands: mpsc::Receiver<Comman
                         ClientMsg::Engine => say(sim.engine(id)),
                         ClientMsg::Shift => say(sim.shift(id)),
                         ClientMsg::Possess { id: person } => say(sim.possess(id, person)),
+                        ClientMsg::Charge => say(sim.place_charge(id)),
                         ClientMsg::Inspect { id: npc } => {
                             if let Some(view) = sim.inspect(npc) {
                                 let _ = tx.try_send(view.to_string());

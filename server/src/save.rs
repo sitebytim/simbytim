@@ -16,6 +16,11 @@ struct Meta {
     /// Absent in saves from version 0.1.
     #[serde(default)]
     cars: Vec<[f32; 3]>,
+    /// Which cells of each building still stand. Absent before version 0.3.
+    #[serde(default)]
+    cells: Vec<String>,
+    #[serde(default)]
+    debris: Vec<[f32; 8]>,
 }
 
 fn open(path: &str) -> rusqlite::Result<Connection> {
@@ -40,6 +45,8 @@ pub fn save(sim: &Sim, path: &str) -> Result<(), Box<dyn Error>> {
         stock: sim.stock.clone(),
         crates: sim.crate_positions(),
         cars: sim.car_poses(),
+        cells: sim.structures.iter().map(|s| s.code()).collect(),
+        debris: sim.debris_saved(),
     };
     tx.execute("INSERT OR REPLACE INTO world VALUES (1, ?1)", [serde_json::to_string(&meta)?])?;
     for (i, n) in sim.npcs.iter().enumerate() {
@@ -77,6 +84,7 @@ pub fn load_or_new(path: &str, seed: u64) -> Result<Sim, Box<dyn Error>> {
     for (i, p) in meta.cars.into_iter().enumerate() {
         sim.restore_car(i, p);
     }
+    sim.restore_destruction(&meta.cells, &meta.debris);
     sim.unstick_from_cars();
     let mut q = db.prepare("SELECT name, person FROM bookmarks")?;
     for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {

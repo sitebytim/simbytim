@@ -17,3 +17,5 @@ No rebuild is needed.
 
 Only use models you made or have the right to use. Models ripped from commercial games
 (for example PlayStation titles) are not safe to ship.
+
+Buildings are made of destructible 1 m cells, not models, so they cannot be replaced by a model yet.

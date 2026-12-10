@@ -1,9 +1,10 @@
 // The client only draws what the server says and sends key presses.
 import * as THREE from 'three';
-import type { Activity, Building, ClientMsg, PersonView, ServerMsg } from '../../shared/protocol';
+import type { Activity, Building, ClientMsg, DebrisRow, PersonView, ServerMsg } from '../../shared/protocol';
 import { box, carMesh, gem, loadModels, mat, personMesh, type CarMesh, type PersonMesh } from './models';
 
 type Snapshot = Extract<ServerMsg, { type: 'snapshot' }>;
+type Sync = Extract<ServerMsg, { type: 'sync' }>;
 
 const $ = (id: string) => document.getElementById(id)!;
 // Names are filtered server-side, but never put server strings into HTML unescaped.
@@ -63,25 +64,101 @@ function buildCity(size: number, list: Building[]) {
     scene.add(box(width, 0.05, size, 0x3d3f45, mid, 0.01, 0));
     scene.add(box(size, 0.05, width, 0x3d3f45, 0, 0.02, mid));
   }
-  for (const b of list) {
+  list.forEach((b, i) => {
     const group = new THREE.Group();
-    group.add(box(b.w, b.h, b.d, b.color, 0, b.h / 2, 0));
-    walls.push(new THREE.Box3(new THREE.Vector3(b.x - b.w / 2 - 0.3, 0, b.z - b.d / 2 - 0.3), new THREE.Vector3(b.x + b.w / 2 + 0.3, b.h + 0.5, b.z + b.d / 2 + 0.3)));
-    group.add(box(b.w + 0.4, 0.35, b.d + 0.4, 0x4a3a36, 0, b.h + 0.17, 0));
-    const glass = new THREE.MeshLambertMaterial({ color: 0x334455, emissive: 0x000000 });
-    windows.push(glass);
-    for (let y = 1.6; y < b.h - 0.4; y += 2.4)
-      for (const x of [-3, 0, 3])
-        for (const side of [-1, 1]) {
-          const w = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1, 0.1), glass);
-          w.position.set(x, y, side * (b.d / 2 + 0.03));
-          group.add(w);
-        }
-    group.add(label(b.name, b.h + 1.6));
+    walls[i] = new THREE.Box3(new THREE.Vector3(b.x - b.w / 2 - 0.3, 0, b.z - b.d / 2 - 0.3), new THREE.Vector3(b.x + b.w / 2 + 0.3, b.layers + 0.5, b.z + b.d / 2 + 0.3));
+    group.add(label(b.name, b.layers + 1.6));
     group.position.set(b.x, 0, b.z);
     scene.add(group);
     scene.add(box(1.8, 0.08, 1.8, 0xd8d0b0, b.doorX, 0.06, b.doorZ));
+  });
+}
+
+// ---- destructible cells and rubble ----
+// Every building is a 10 x 10 x layers grid of 1 m cells. One instanced mesh draws all
+// solid cells and one draws all glass, so thousands of cells cost two draw calls.
+const SIDE = 10;
+let cellOffset: number[] = [];
+let solid: THREE.InstancedMesh | undefined;
+let glassCells: THREE.InstancedMesh | undefined;
+let cellCodes: string[] = [];
+const ROOF = new THREE.Color(0x4a3a36), GLASS = new THREE.Color(0x334455);
+const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+const spot = new THREE.Matrix4();
+const tint = new THREE.Color();
+
+function buildCells(sync: Sync) {
+  let total = 0;
+  cellOffset = buildings.map((b) => { const o = total; total += b.layers * SIDE * SIDE; return o; });
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  solid = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ flatShading: true }), total);
+  const glass = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x000000, flatShading: true });
+  windows.push(glass);
+  glassCells = new THREE.InstancedMesh(geometry, glass, total);
+  for (const m of [solid, glassCells]) {
+    m.frustumCulled = false;
+    for (let i = 0; i < total; i++) { m.setMatrixAt(i, hidden); m.setColorAt(i, GLASS); }
+    scene.add(m);
   }
+  cellCodes = buildings.map((b) => '0'.repeat(b.layers * SIDE * SIDE));
+}
+
+/** Show or hide one cell to match its digit. */
+function setCell(bi: number, ci: number, code: string) {
+  const b = buildings[bi];
+  const slot = cellOffset[bi] + ci;
+  const ix = ci % SIDE, iy = Math.floor(ci / (SIDE * SIDE)), iz = Math.floor(ci / SIDE) % SIDE;
+  const mesh = code === '2' ? glassCells! : solid!;
+  const other = code === '2' ? solid! : glassCells!;
+  other.setMatrixAt(slot, hidden);
+  other.instanceMatrix.needsUpdate = true;
+  if (code === '0') mesh.setMatrixAt(slot, hidden);
+  else {
+    mesh.setMatrixAt(slot, spot.makeTranslation(b.x - SIDE / 2 + ix + 0.5, iy + 0.5, b.z - SIDE / 2 + iz + 0.5));
+    mesh.setColorAt(slot, code === '3' ? ROOF : code === '2' ? GLASS : tint.setHex(b.color));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+function applyCells(codes: string[]) {
+  codes.forEach((code, bi) => {
+    const old = cellCodes[bi];
+    for (let ci = 0; ci < code.length; ci++) if (code[ci] !== old[ci]) setCell(bi, ci, code[ci]);
+    cellCodes[bi] = code;
+  });
+}
+
+const DEBRIS_MAX = 700;
+const chunkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.7, 0.7), new THREE.MeshLambertMaterial({ flatShading: true }), DEBRIS_MAX);
+chunkMesh.frustumCulled = false;
+for (let i = 0; i < DEBRIS_MAX; i++) { chunkMesh.setMatrixAt(i, hidden); chunkMesh.setColorAt(i, GLASS); }
+scene.add(chunkMesh);
+const chunkSlot = new Map<number, number>();
+const freeSlots: number[] = Array.from({ length: DEBRIS_MAX }, (_, i) => DEBRIS_MAX - 1 - i);
+const chunkPos = new THREE.Vector3(), chunkRot = new THREE.Quaternion(), chunkScale = new THREE.Vector3(1, 1, 1);
+
+function upsertDebris([id, x, y, z, qx, qy, qz, qw, color]: DebrisRow) {
+  let slot = chunkSlot.get(id);
+  if (slot === undefined) {
+    slot = freeSlots.pop();
+    if (slot === undefined) return;
+    chunkSlot.set(id, slot);
+    chunkMesh.setColorAt(slot, tint.setHex(color));
+    chunkMesh.instanceColor!.needsUpdate = true;
+  }
+  chunkMesh.setMatrixAt(slot, spot.compose(chunkPos.set(x, y, z), chunkRot.set(qx, qy, qz, qw), chunkScale));
+  chunkMesh.instanceMatrix.needsUpdate = true;
+}
+
+function applySync(s: Sync) {
+  if (!solid) buildCells(s);
+  applyCells(s.cells);
+  s.ruined.forEach((r, i) => { if (r) walls[i] = new THREE.Box3(); });
+  const keep = new Set(s.debris.map((d) => d[0]));
+  for (const [id, slot] of chunkSlot)
+    if (!keep.has(id)) { chunkMesh.setMatrixAt(slot, hidden); chunkSlot.delete(id); freeSlots.push(slot); }
+  s.debris.forEach(upsertDebris);
 }
 
 // ---- people and crates ----
@@ -106,6 +183,20 @@ interface Car extends CarMesh { target: THREE.Vector3; heading: number; open: bo
 const npcs: Person[] = [];
 const cars: Car[] = [];
 const crates: THREE.Mesh[] = [];
+let charges: Snapshot['charges'] = [];
+const seenBlasts = new Set<number>();
+const chargeMeshes: THREE.Mesh[] = [];
+const flashes: { mesh: THREE.Mesh; born: number }[] = [];
+const flashGeometry = new THREE.IcosahedronGeometry(1, 1);
+
+function blastAt(x: number, y: number, z: number) {
+  const mesh = new THREE.Mesh(flashGeometry, new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.9, depthWrite: false }));
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  flashes.push({ mesh, born: performance.now() });
+  shake = 1;
+}
+let shake = 0;
 const paint = [0xb83a3a, 0x3a62b8, 0xd8d8d0, 0x2f7a52, 0xc8a030, 0x6a6a74, 0x7a3a78, 0x2a8a98, 0xc86a2a, 0x39394a];
 /** One gem per connected viewer, with their name under it. */
 const gems = new Map<number, THREE.Group>();
@@ -163,6 +254,8 @@ function handle(m: ServerMsg) {
     myName = m.name;
     if (!built) buildCity(m.city.size, m.city.buildings);
     built = true;
+  } else if (m.type === 'sync') {
+    applySync(m);
   } else if (m.type === 'snapshot') {
     apply(m);
   } else if (m.type === 'you') {
@@ -184,6 +277,13 @@ function say(text: string) {
 function apply(s: Snapshot) {
   const first = !latest;
   latest = s;
+  if (solid) for (const [bi, ci] of s.cellsGone) if (cellCodes[bi][ci] !== '0') {
+    setCell(bi, ci, '0');
+    cellCodes[bi] = cellCodes[bi].slice(0, ci) + '0' + cellCodes[bi].slice(ci + 1);
+  }
+  s.debris.forEach(upsertDebris);
+  charges = s.charges;
+  for (const [id, x, y, z] of s.blasts) if (!seenBlasts.has(id)) { seenBlasts.add(id); blastAt(x, y, z); }
   s.npcs.forEach(([x, z, activity, hidden], i) => {
     const p = (npcs[i] ??= person());
     p.target.set(x, 0, z);
@@ -299,6 +399,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') send({ type: 'engine' });
   if (e.code === 'KeyG') send({ type: 'shift' });
   if (e.code === 'KeyP') possess();
+  if (e.code === 'KeyX') send({ type: 'charge' });
   if (e.code === 'KeyV') { view = (view + 1) % views.length; say(`Camera: ${views[view]}`); }
   if (e.code === 'Escape') closeInspector();
 });
@@ -468,6 +569,31 @@ renderer.setAnimationLoop(() => {
     sun.intensity = light * (latest.weather === 'sun' ? 1.5 : 0.5);
     for (const w of windows) w.emissive.setHex(light < 0.5 ? 0xc09030 : 0x000000);
     rain.visible = latest.weather === 'rain';
+  }
+  // Planted charges blink faster as the fuse runs down.
+  while (chargeMeshes.length < charges.length) {
+    const m = box(0.5, 0.35, 0.5, 0xcc2020);
+    scene.add(m);
+    chargeMeshes.push(m);
+  }
+  chargeMeshes.forEach((m, i) => {
+    const c = charges[i];
+    m.visible = !!c;
+    if (!c) return;
+    m.position.set(c[0], 0.2, c[1]);
+    (m.material as THREE.MeshLambertMaterial).emissive.setHex(Math.sin(clock.elapsedTime * (6 + (3 - c[2]) * 6)) > 0 ? 0xff2200 : 0x000000);
+  });
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    const age = (performance.now() - flashes[i].born) / 1000;
+    const f = flashes[i].mesh;
+    if (age > 0.7) { scene.remove(f); (f.material as THREE.Material).dispose(); flashes.splice(i, 1); continue; }
+    f.scale.setScalar(1 + age * 14);
+    (f.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - age / 0.7);
+  }
+  if (shake > 0) {
+    camera.position.x += (Math.random() - 0.5) * shake * 0.5;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.5;
+    shake = Math.max(0, shake - dt * 2.5);
   }
   if (rain.visible) {
     for (let i = 1; i < drops.length; i += 3) drops[i] = (drops[i] - 22 * dt + 30) % 30;

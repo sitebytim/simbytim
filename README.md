@@ -1,24 +1,25 @@
-# Neighborhood Alpha (prototype 0.1)
+# Neighborhood Alpha (v0.3.0)
 
-A 2x2-block town with 50 people who sleep, work, eat, chat and remember.
+A small 3D town where 50 people sleep, work, eat, chat and remember. You possess one of them
+at a time. You can drive, deliver parcels, and knock buildings down.
 The Rust server runs the whole world; the browser draws it and sends key presses.
+
+Docs: `docs/DEVLOG.md` (what was built and why), `docs/DESTRUCTION.md` (design and numbers),
+`CHANGELOG.md`, `docs/roadmap-original.md`.
 
 ## Run it
 
-You need Rust (https://rustup.rs). The browser client is already built.
+You need Rust (https://rustup.rs) and Node 22+.
 
-    cd server
-    cargo run --release
+    cd client && npm ci && npm run build      # once, and after client changes
+    cd ../server && cargo run --release
 
-Open http://127.0.0.1:3000/?name=Tim (a second tab with another name is a second player).
-The first build takes a few minutes. Ctrl+C saves to `shard.db` and quits.
+Open http://127.0.0.1:3000/?name=Tim (a second tab with another name is a second viewer).
+The first Rust build takes a few minutes. Ctrl+C saves to `shard.db` and quits.
 
-To change the client, you also need Node 22+:
+For client work: `cd client && npm run dev` (http://localhost:5173, server also running).
 
-    cd client
-    npm install
-    npm run dev      # http://localhost:5173, with the server also running
-    npm run build    # updates what the server serves
+Tests: `cd server && cargo test --release`. CI runs the same plus the client build.
 
 ## Play
 
@@ -34,6 +35,8 @@ Their needs, money, memories and thoughts are what you see. Everyone else is a p
   Other households' cars are locked; there is no carjacking.
 - In the car: F engine, G gear (P, D, R; the car must be stopped), W gas, S brake, Space handbrake,
   E to get out (only when stopped in park)
+- X: plant a $40 demolition charge 2.5 m ahead of you (3 second fuse, then run). Two or three bring a house down.
+- Drive into a building at speed to go through the wall.
 - 1x / 4x / 16x speeds up the world, but only while nobody is driving
 - Person colours: green wandering, blue working, orange eating, purple sleeping, grey sheltering
 
@@ -66,32 +69,14 @@ Tests: `cd server && cargo test --release`
 
 - **No accounts or passwords.** A name just returns you to the same person. Do not expose this to the internet.
 - Any viewer can change the game speed for everyone. 16 connections maximum; more than two viewers untried.
-- Cars: one per household for the first 10 households, parked at kerbs. No traffic, no NPC drivers,
-  no damage, no lights or sound. Handling is simple (no skidding or weight transfer).
-- Crashing into walls or people is possible but has not been tuned.
-- NPCs do not react to cars and may stand in the road.
-- Possessing someone in the middle of a task leaves it unfinished; they pick a new plan afterwards.
-- Models: static only (no animation); no Draco, Meshopt or KTX2 compression; only the driver's door swings.
-  Collision shapes stay fixed whatever your model looks like.
-- The third-person camera avoids walls by rising over them, which can show a lot of roof in tight spots.
-- Conversation is a handful of lines built from the person's real state.
-- No client-side prediction, so movement will feel laggy over a slow connection.
+- Destruction: buildings only (no fire, no beam), no interior floors, blasts go through walls,
+  damaged-but-standing cells heal on reload. See `docs/DESTRUCTION.md`.
+- Rubble is capped at 600 chunks; the oldest vanish first.
+- Cars: one per household for the first 10 households. No traffic, no NPC drivers, no damage, no sound.
+- NPCs do not react to cars or explosions beyond being knocked over, and may stand in the road.
+- Models: static only (no animation); no Draco, Meshopt or KTX2; only the driver's door swings.
+- Frame rate on real graphics hardware has not been measured. Tested on Linux with Chromium only.
 - Keyboard and mouse only. WebGL only, plain boxes for art.
-- Frame rate on real graphics hardware has not been measured.
-- Tested on Linux with Chromium only.
-- Saves from 0.1 load, but old player wallets are dropped (money now belongs to the person).
+- No license has been chosen yet.
 
-## Against the roadmap
-
-Done: Phase 0 (movement, two-tab sync, Rapier physics, needs-driven NPCs).
-Partly done from Phase 1: seeded city, needs, daily schedule, 10-item memory,
-relationships, three shops with stock, delivery job, day/night, weather.
-Also early: server authority (Phase 4) and SQLite saves (autosave every 5 minutes).
-
-Added since: vehicles (basic), possession, camera modes, model slots.
-
-Not done: NPC traffic, modular building pieces, destruction, construction, careers,
-property, factions, WebRTC, story engine, asset pipeline.
-
-Changed on purpose: Rapier runs natively in the Rust server instead of in the browser,
-and there is no Turborepo (two folders do not need it).
+See the status table at the top of `docs/DEVLOG.md`.

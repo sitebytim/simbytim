@@ -220,3 +220,211 @@ fn save_and_load() {
         assert_eq!(a.data.meals, b.data.meals);
     }
 }
+
+// ---------------------------------------------------------------- destruction
+
+fn building_of(sim: &Sim, kind: Kind) -> usize {
+    // The building whose north face has the most open ground in front of it.
+    let all = sim.city.of_kind(kind);
+    *all.iter().min_by(|&&a, &&b| sim.city.buildings[a].z.total_cmp(&sim.city.buildings[b].z)).unwrap()
+}
+
+/// Roof cells at (ix, iy = top, iz) that are still standing.
+fn roof(sim: &Sim, b: usize) -> impl Fn(usize, usize) -> bool + '_ {
+    move |ix, iz| {
+        let st = &sim.structures[b];
+        st.cells[server::destruct::index(ix, st.layers - 1, iz)].is_some()
+    }
+}
+
+#[test]
+fn buildings_start_whole_and_stable() {
+    let mut sim = Sim::new(1997);
+    for b in 0..sim.structures.len() {
+        let st = &mut sim.structures[b];
+        assert_eq!(st.alive, st.total);
+        assert!(st.settle().is_empty(), "building {b} is unstable before anyone touched it");
+        // The doorway is open: the two cells either side of the door's centre line, low down.
+        let open = (0..2).all(|iy| {
+            [0, 9].iter().any(|&iz| (4..=5).all(|ix| st.cells[server::destruct::index(ix, iy, iz)].is_none()))
+        });
+        assert!(open, "building {b} has no doorway");
+    }
+    assert!(sim.ruined.iter().all(|&r| !r));
+}
+
+#[test]
+fn knocking_out_two_walls_brings_down_a_corner_of_the_roof() {
+    let mut sim = Sim::new(1997);
+    let b = building_of(&sim, Kind::Home);
+    let top = sim.structures[b].layers - 1;
+    let removed = sim.demolish_where(b, &|ix, iy, iz| iy < top && (iz == 0 || ix == 0));
+    assert!(removed > 30);
+    run(&mut sim, 3.0);
+    let standing = roof(&sim, b);
+    // A roof cell holds if it is within 4 steps of a cell sitting directly on a remaining wall.
+    // The corner columns went with the walls, so the first row and column are one step further.
+    for iz in 0..10 {
+        for ix in 0..10 {
+            let held = (9 - ix) + usize::from(iz == 0) <= 4 || (9 - iz) + usize::from(ix == 0) <= 4;
+            assert_eq!(standing(ix, iz), held, "roof cell ({ix},{iz})");
+        }
+    }
+    assert!(sim.debris.len() >= removed + 25);
+}
+
+#[test]
+fn one_open_wall_only_sags_the_middle_of_that_roof_edge() {
+    let mut sim = Sim::new(1997);
+    let b = building_of(&sim, Kind::Home);
+    let top = sim.structures[b].layers - 1;
+    sim.demolish_where(b, &|_, iy, iz| iy < top && iz == 0);
+    run(&mut sim, 3.0);
+    let standing = roof(&sim, b);
+    let fallen: Vec<(usize, usize)> =
+        (0..10).flat_map(|x| (0..10).map(move |z| (x, z))).filter(|&(x, z)| !standing(x, z)).collect();
+    assert_eq!(fallen, vec![(4, 0), (5, 0)]);
+}
+
+#[test]
+fn driving_through_a_house() {
+    let mut sim = Sim::new(1997);
+    let b = building_of(&sim, Kind::Home);
+    let (bx, bz) = (sim.city.buildings[b].x, sim.city.buildings[b].z);
+    get_in(&mut sim);
+    sim.engine(1);
+    sim.shift(1);
+    let before = sim.structures[b].alive;
+    sim.launch_car(0, bx - 3.0, bz - 8.5, 0.0, 12.0);
+    sim.drive(1, GAS);
+    run(&mut sim, 2.0);
+    let removed = before - sim.structures[b].alive;
+    let z = sim.car_motion(0).1;
+    assert!(removed >= 20, "only {removed} cells broke");
+    assert!(z > bz + 5.0, "car stopped inside at z {z}");
+    assert!(sim.debris.len() >= removed);
+}
+
+#[test]
+fn a_parked_car_that_is_pushed_gently_breaks_nothing_solid() {
+    let mut sim = Sim::new(1997);
+    let b = building_of(&sim, Kind::Home);
+    let (bx, bz) = (sim.city.buildings[b].x, sim.city.buildings[b].z);
+    get_in(&mut sim);
+    sim.engine(1);
+    sim.shift(1);
+    sim.launch_car(0, bx - 3.0, bz - 8.5, 0.0, 2.5);
+    sim.drive(1, Controls { throttle: 0.3, ..GAS });
+    run(&mut sim, 3.0);
+    assert_eq!(sim.structures[b].alive, sim.structures[b].total, "a slow bump broke the wall");
+}
+
+#[test]
+fn charges_need_money_and_go_off_after_the_fuse() {
+    let mut sim = Sim::new(1997);
+    sim.join(1, "Tim");
+    let me = sim.viewers[&1].person;
+    let b = building_of(&sim, Kind::Home);
+    let (bx, bz) = (sim.city.buildings[b].x, sim.city.buildings[b].z);
+    // Stand 3.5 m from the west wall, facing it.
+    sim.teleport(me, bx - 8.5, bz);
+    sim.walk(1, 1.0, 0.0);
+    run(&mut sim, 0.1);
+    sim.walk(1, 0.0, 0.0);
+    sim.npcs[me].data.money = 10.0;
+    assert!(sim.place_charge(1).contains("costs"));
+    sim.npcs[me].data.money = 100.0;
+    let (x, z) = (sim.npcs[me].data.x, sim.npcs[me].data.z);
+    let alive = sim.structures[b].alive;
+    assert!(sim.place_charge(1).starts_with("Charge planted"));
+    assert_eq!(sim.npcs[me].data.money, 100.0 - server::sim::CHARGE_PRICE);
+    run(&mut sim, 2.0);
+    assert_eq!(sim.structures[b].alive, alive, "went off early");
+    run(&mut sim, 1.5);
+    assert!(sim.structures[b].alive < alive, "nothing happened");
+    // The person who planted it was a few metres away and got knocked over.
+    assert!(sim.npcs[me].data.memory.iter().any(|m| m.contains("explosion")));
+    let moved = (sim.npcs[me].data.x - x).hypot(sim.npcs[me].data.z - z);
+    assert!(moved > 0.5, "blast did not push them ({moved})");
+}
+
+#[test]
+fn rubble_is_capped_and_physics_stays_cheap() {
+    let mut sim = Sim::new(1997);
+    let offices = sim.city.of_kind(Kind::Work);
+    for &b in &offices {
+        sim.demolish_where(b, &|_, _, _| true);
+    }
+    assert!(sim.debris.len() <= server::sim::DEBRIS_CAP);
+    assert_eq!(sim.debris.len(), server::sim::DEBRIS_CAP, "should have filled the cap");
+    let mut worst = 0.0f64;
+    let mut sum = 0.0f64;
+    for _ in 0..300 {
+        let t = std::time::Instant::now();
+        sim.step();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        worst = worst.max(ms);
+        sum += ms;
+    }
+    println!("600 chunks: avg {:.2} ms/tick, worst {worst:.2} ms, awake {} after 10 s", sum / 300.0, sim.awake_debris());
+    // A tick has 33 ms; leave plenty of headroom.
+    assert!(sum / 300.0 < 8.0, "too slow: {:.2} ms", sum / 300.0);
+    run(&mut sim, 20.0);
+    assert!(sim.awake_debris() < 60, "rubble never settles: {} awake", sim.awake_debris());
+}
+
+#[test]
+fn a_ruined_house_rehomes_its_residents_and_a_ruined_shop_stays_closed() {
+    let mut sim = Sim::new(1997);
+    let house = building_of(&sim, Kind::Home);
+    let shop = sim.city.of_kind(Kind::Shop)[0];
+    // Put some of the residents inside.
+    let residents: Vec<usize> = (0..NPC_COUNT).filter(|&i| sim.npcs[i].data.home == house).collect();
+    assert!(!residents.is_empty());
+    for &i in &residents {
+        sim.npcs[i].inside = Some(house);
+    }
+    sim.demolish_where(house, &|_, _, _| true);
+    sim.demolish_where(shop, &|_, _, _| true);
+    assert!(sim.ruined[house] && sim.ruined[shop]);
+    for &i in &residents {
+        let n = &sim.npcs[i];
+        assert_ne!(n.data.home, house);
+        assert!(!sim.ruined[n.data.home]);
+        assert_eq!(n.inside, None);
+        assert!(n.data.memory.iter().any(|m| m.contains("collapsed")), "{:?}", n.data.memory);
+    }
+    assert!((0..NPC_COUNT).all(|i| !sim.ruined[sim.npcs[i].data.job]), "someone still works in a ruin");
+    // Restock time comes round and the ruin stays empty.
+    sim.minutes = 5.0 * 60.0 + 59.0;
+    run(&mut sim, 5.0);
+    assert_eq!(sim.stock[shop], 0);
+    let other = sim.city.of_kind(Kind::Shop)[1];
+    assert!(sim.stock[other] > 0);
+    // And life goes on: nobody is stuck at the ruin a day later.
+    run(&mut sim, 60.0);
+    let (x, z) = server::city::cell_pos(sim.city.buildings[house].door);
+    assert!(residents.iter().all(|&i| (sim.npcs[i].data.x - x).hypot(sim.npcs[i].data.z - z) > 2.0 || sim.npcs[i].inside.is_some()));
+}
+
+#[test]
+fn destruction_survives_a_save() {
+    let path = std::env::temp_dir().join(format!("shard-destroy-{}.db", std::process::id()));
+    let path = path.to_str().unwrap();
+    let mut sim = Sim::new(42);
+    let b = building_of(&sim, Kind::Home);
+    let (bx, bz) = (sim.city.buildings[b].x, sim.city.buildings[b].z);
+    sim.detonate(bx - 6.0, 0.8, bz);
+    sim.detonate(bx, 0.8, bz - 6.0);
+    run(&mut sim, 8.0);
+    save::save(&sim, path).unwrap();
+    let loaded = save::load_or_new(path, 0).unwrap();
+    std::fs::remove_file(path).unwrap();
+    for (a, c) in sim.structures.iter().zip(&loaded.structures) {
+        assert_eq!(a.code(), c.code());
+        assert_eq!(a.alive, c.alive);
+    }
+    assert_eq!(sim.ruined, loaded.ruined);
+    assert_eq!(sim.debris.len(), loaded.debris.len());
+    assert!(loaded.structures[b].alive < loaded.structures[b].total);
+}

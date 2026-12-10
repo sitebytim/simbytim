@@ -105,17 +105,17 @@ impl City {
                             Kind::Shop => {
                                 shops += 1;
                                 let n = ["Grocery", "Diner", "Corner Store"][shops - 1];
-                                (n.into(), 3.5, [0xd9903d, 0xc9702f, 0xe0a85a])
+                                (n.into(), 4.0, [0xd9903d, 0xc9702f, 0xe0a85a])
                             }
                             Kind::Work => {
                                 works += 1;
                                 let n = ["Office", "Workshop"][works - 1];
-                                (n.into(), 8.0 + rng.float() * 5.0, [0x5d7fa3, 0x6f8c9c, 0x4f6d8f])
+                                (n.into(), (8.0 + rng.float() * 5.0).round(), [0x5d7fa3, 0x6f8c9c, 0x4f6d8f])
                             }
                             Kind::Depot => ("Parcel Depot".into(), 4.0, [0x8a5fa8, 0x7d549c, 0x9a6fb5]),
                             Kind::Home => {
                                 homes += 1;
-                                (format!("House {homes}"), 3.0 + rng.float() * 3.0, [0xa86a5a, 0x8f9a6a, 0xb3a282])
+                                (format!("House {homes}"), (4.0 + rng.float() * 3.0).round(), [0xa86a5a, 0x8f9a6a, 0xb3a282])
                             }
                         };
                         let color = palette[rng.range(3)];
