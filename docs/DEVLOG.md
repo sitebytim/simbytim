@@ -191,3 +191,6 @@ Tim's correction: Mimicry can copy real skills from other professions. Added Cop
 
 ## docs: As Seen on TV and Guises
 Added the passive TV-watching Copycat (channels teach skill families, 1.5x live rate, fidelity cap 0.7, TV brain risk) and Guises (saved outfit+skill loadouts in the trunk) to STATS-AND-SKILLS.md. Design only; untuned.
+
+## docs: review of Qwen's traffic and controller notes
+Added docs/TRAFFIC.md (real code vs Qwen's sample: wrong heading convention, would ram houses, borrow errors, nonexistent fields; road-graph approach proposed) and a review section in CONTROLLER.md (what is adopted, what differs). Design only.

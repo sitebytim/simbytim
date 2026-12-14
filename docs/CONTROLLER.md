@@ -48,3 +48,31 @@ Time speed remains locked while driving (existing rule).
 ## Not yet known
 Real pads untested (this session has none; headless browsers cannot supply one),
 so dead zones and button icons will need testing on hardware.
+
+## Review of Qwen's controller proposal (2026-12-14)
+Adopted:
+- **Radial dead zone** (apply to the stick vector, not per axis, so diagonals do not
+  feel square). Make dead zone adjustable because handheld sticks drift.
+- **Edge-triggered buttons**: Qwen's sample reads `.pressed` every frame, which
+  would fire Interact repeatedly while held; track press and release instead.
+- **Guard missing buttons**: some pads report fewer than 8 buttons.
+- **Target focus ring**: bumpers cycle the nearest valid person, car or door, with the
+  camera easing toward it and a highlight. Do it in the client from snapshot
+  positions and send only the existing `inspect` / `possess` messages; no new
+  server `cycle_target` is needed.
+- **Y / Triangle possesses the focused person**, **hold the context button for the
+  radial menu** (Talk, Inspect, Give, Possess).
+- **Haptics** through `gamepad.vibrationActuator` (not `navigator.vibrate`, which
+  desktop browsers mostly lack): short for pickup and door, medium for engine and
+  stun, long for blast and collapse. Trigger on events, not every frame.
+Differences to decide (Tim):
+- Qwen puts accelerate and brake on A/B in cars with triggers as a backup, and
+  camera zoom on the triggers on foot. This doc keeps triggers for gas and brake
+  (the usual driving feel) and A as the context action everywhere.
+- D-pad up toggles camera mode (Qwen) versus opens the Traveler's Trunk (this doc).
+  The trunk is core to the design, so I suggest D-pad up = trunk and camera mode on
+  stick click or Select.
+Deferred: seamless interior "lot" transitions. There are no interiors yet (known
+limit), so this is a large feature, not a mapping change.
+Unverified: the claim that Chinese handhelds and controller laptops are an
+underserved market is a market assumption I cannot check from here.
