@@ -16,9 +16,21 @@ motivational posters), never at groups of people.
 ## Arrival
 New to the neighborhood, one suitcase, no job, a bed at a short-term rental.
 Everyone in town is already possessable, so "you" are simply the first person you
-pick; the suitcase belongs to that body.
+pick.
 
-## The suitcase (v1 contents)
+## The Traveler's Trunk (decided by Tim)
+The suitcase is a **magical default item**: the Traveler's Trunk. It is every
+avatar's initial inventory, and **every avatar has one**, player-possessed or not.
+- It is a normal fact of the world, like pockets. Nobody remarks on it.
+- It is the inventory: all carried items live in it (so it is also where bought or
+  found things go). Capacity can be "bigger on the inside" and is a tuning knob.
+- NPCs have trunks too, so what someone owns, trades or lends is real and visible
+  on inspection. Possessing a person means opening their trunk.
+- Starting contents below are the *default* kit; NPCs get their own kit from their
+  passion and job (a baker has a rolling pin, a stargazer a brass telescope).
+- Code shape: `NpcData.trunk: Vec<Item>` (`#[serde(default)]`, so old saves load).
+
+## Default trunk kit (for the arriving player; NPCs vary)
 | Item | Use |
 |---|---|
 | Performance clothes | Outfit that boosts Credibility for performance jobs |
@@ -71,7 +83,7 @@ pay, low fun, a good fallback when "times get tough".
 - Memory: witnesses remember your best and worst acts.
 
 ## First build slice (proposed v0.5.0)
-1. Suitcase inventory shown on possession start.
+1. Traveler's Trunk on every person, shown on possession start (item list only).
 2. Street Mime action (key): perform in a public spot, passers-by stop, tips arrive
    based on Skill+Credibility, mood effects on both sides.
 3. Skill/Credibility numbers, saved, shown in the inspector.
@@ -80,6 +92,7 @@ pay, low fun, a good fallback when "times get tough".
 Not in the slice: other careers, outfits as visible models, branching tree UI.
 
 ## Open questions
-- Does the player's character stay fixed once chosen, or keep the suitcase when
-  possessing others? (Suggest: suitcase stays with the first body.)
+- Resolved: every avatar has a Traveler's Trunk; nothing travels between bodies.
+- Can a trunk be stolen, lost, or only lent? (Suggest: lendable and giftable;
+  losing it is a comic set-piece, not a permanent penalty.)
 - How much real-world satire is welcome in the fake brands?
