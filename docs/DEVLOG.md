@@ -218,3 +218,6 @@ Added docs/KARMA.md (five sins mapped to stats, caps, 40% carry-over as Karmic D
 
 ## docs: karma revision (Scorn)
 Tim wants karmic consequences for prejudice. Added Scorn as a sixth sin targeting in-world peoples (reborn as the kind scorned, no stat penalty, biased NPCs visible), and kept real-world ethnicity cosmetic with the reason stated. Design only.
+
+## docs: stance on racism
+Added a short stance section to KARMA.md: not endorsed as policy, never rewarded, no lecturing, not provoked, bigots can appear as satire targets, in-world peoples for mechanics.

@@ -50,6 +50,17 @@ are placeholders), not real-world ethnicities.
   without that cost, and this is the version I will build. Real-world cultures appear only
   as cosmetic and cultural flavour (names, greetings, keepsakes).
 
+### Stance on racism (Tim, 2026-12-14)
+- Prejudice is a stupid sin, and it turns deadly. The game does not endorse it as a
+  policy and never rewards it. No lectures and no shaming of players for having
+  opinions: the world just answers with consequences, with a joke where it fits.
+- The game does not go looking for the topic (no provocation for its own sake), but it
+  does not run from it either, in the spirit of Rockstar's satire.
+- Bigoted characters may exist and be shown plainly; the narration is never on their
+  side, and they tend to be the butt of the joke or pay for it.
+- Writing and mechanics keep to in-world peoples (above); no slur text is written for
+  real-world groups.
+
 ## Scoring and caps
 - Each sin has a 0 to 100 score for the current life. It rises with harm done, scaled
   by severity, and slowly decays with good behaviour.
