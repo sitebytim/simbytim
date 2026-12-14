@@ -92,7 +92,7 @@ cruelty. The Same-sheet-new-rolls screen marks Karma-caused changes in their own
 NPCs earn karma from their own actions (quarrels, neglect) at lower scale, so some
 newcomers arrive a bit grumpy or unlucky, and the town's mood has texture.
 
-## The possession loophole
+## The possession loophole (resolved by ALIEN-AND-BONDS.md: karma follows the Alien)
 Players can hop bodies. If karma stayed on bodies, a player could sin as one person,
 switch, and let that person take the penalty.
 Recommendation: sins done while you possess someone are written to **that person's

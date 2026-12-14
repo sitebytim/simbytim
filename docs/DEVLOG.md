@@ -221,3 +221,6 @@ Tim wants karmic consequences for prejudice. Added Scorn as a sixth sin targetin
 
 ## docs: stance on racism
 Added a short stance section to KARMA.md: not endorsed as policy, never rewarded, no lecturing, not provoked, bigots can appear as satire targets, in-world peoples for mechanics.
+
+## docs: Alien premise and bonds
+Added docs/ALIEN-AND-BONDS.md: player is an Alien wearing a vessel; possession gated by emotional bonds (Nudge, Guide, Full), Empathy skill, Cover and Suspicion for roleplay, Alien and Sandbox modes, karma follows the soul. KARMA and STATS updated. Design only; biggest pivot to the core loop.

@@ -38,6 +38,7 @@ Mimicry
 |- Pantomime (Dexterity, Psi)       invisible walls, imaginary rope, props
 |- Impersonation (Psi, Charm)       copy a profession's manner, a person's voice
 |    '- Cold Read (Psi, Wit)        guess what someone wants/needs
+|- Empathy (Psi, Charm, Nerve)       bonding, Heart facts; see ALIEN-AND-BONDS.md
 |- Clowncraft (Dexterity, Charm)    pratfalls, balloon work, kids' shows
 |- Illusion (Dexterity, Wit)        stage magic: misdirection, sleight
 |    '- Spellcraft (Psi, Wit)       the real thing. Gated by Psi >= 5
