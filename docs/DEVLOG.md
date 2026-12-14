@@ -209,3 +209,6 @@ Added docs/SWITCHING.md: current behaviour (instant stop on release), GTA VI sam
 
 ## docs: needs, habits, injury and illness
 Added docs/NEEDS-AND-HEALTH.md (tiered gentle needs, NEED_PACE, habit formation and Neat trait with Charm bonus, injury, illness, debuffs). Updated SWITCHING.md with distance-tiered transitions. Design only.
+
+## docs: death and reincarnation
+Added docs/DEATH-AND-REINCARNATION.md (quick Checked Out card, reception gag, same-sheet-new-rolls table, echoes, lethality setting, griefing guard). NEEDS-AND-HEALTH updated. Design only.

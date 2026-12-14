@@ -59,8 +59,7 @@ making the bed, morning magic practice.
 - Recovery in game time: bruise about 1 day, sprain 3, bad fall about a week
   (tunable, shorter in resort mode).
 - Debuffs: slower walking, Dexterity -, no stunts or Acts, pain mood penalty.
-- No death. At zero health a person collapses and wakes at home or a clinic with a
-  fee (open question below).
+- Death is permanent but reincarnation is assured: see DEATH-AND-REINCARNATION.md.
 
 ## Illness
 - Types: cold, flu, food poisoning, plus world flavor (e.g. a "Hex Flu", "Static
@@ -88,7 +87,7 @@ Tests: pacing (nobody starves in a normal day), habit formation and breaking,
 Neat effects bounded, save/load, NPC routines do not starve work time.
 
 ## Open questions for Tim
-- Death: never, or a rare comic "retire to the afterlife resort"?
+- Death: decided (permanent, with assured reincarnation); open items are in DEATH-AND-REINCARNATION.md.
 - Is `NEED_PACE` 0.5 the right default, or make needs near-optional at low settings?
 - Toilets, sinks and showers are interiors/furniture, which do not exist. Until they
   do, routine actions are abstracted at the home door with timers. Acceptable?
