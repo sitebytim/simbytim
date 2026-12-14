@@ -182,3 +182,6 @@ Added docs/STATS-AND-SKILLS.md (6 stats; Mimicry affinity Psi 0.40 / Dexterity 0
 docs/CONTROLLER.md (controller-first rules, layout, Gamepad API plan; untested on hardware),
 and updated STARTER-CONTENT (trunk as an orderable item delivered by the Depot loop) and DESIGN-PILLARS (magic odd but accepted).
 Design only; no code changed. All numbers untuned.
+
+## docs: mime acts
+Added docs/MIME-ACTS.md (Play Along, Focus, ceilings, example acts by level, jack-of-all-trades arc). Design only; untuned.

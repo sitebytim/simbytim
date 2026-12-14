@@ -59,6 +59,10 @@ Effective Credibility in a profession = Mimicry * 0.5 + outfit/props bonus +
 reputation, capped at 100. You may take a job if Credibility >= requirement.
 Gap = requirement - real Skill. Gap events become likelier and bigger as gap grows.
 
+## Acts
+High Mimicry turns pretending into shared fiction (Play Along, Focus, caps): see docs/MIME-ACTS.md.
+Psi is the stat that makes an Act convincing.
+
 ## Magic stays odd
 Spellcraft levels come with absurd side effects, not tidy power: a fine spell may
 also turn your socks into moths; a failed one is a funny, harmless oddity.
