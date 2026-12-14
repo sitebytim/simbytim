@@ -188,3 +188,6 @@ Added docs/MIME-ACTS.md (Play Along, Focus, ceilings, example acts by level, jac
 
 ## docs: Copycat
 Tim's correction: Mimicry can copy real skills from other professions. Added Copycat (observe, borrowed skill capped by Mimicry, repertoire slots = Psi/2, fade, partial conversion to real skill) to STATS-AND-SKILLS.md; MIME-ACTS ceiling rule updated. Design only; untuned.
+
+## docs: As Seen on TV and Guises
+Added the passive TV-watching Copycat (channels teach skill families, 1.5x live rate, fidelity cap 0.7, TV brain risk) and Guises (saved outfit+skill loadouts in the trunk) to STATS-AND-SKILLS.md. Design only; untuned.

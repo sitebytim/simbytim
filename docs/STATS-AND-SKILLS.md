@@ -80,6 +80,30 @@ Watching someone practice a skill lets a mime borrow it.
 - Balance: a mime tops out below the model (capped by Mimicry), copies slowly at
   first, and loses it when not used, so specialists stay better.
 
+## "As Seen on TV" (passive)
+A mime learns fast from any screen. Watching a channel at home (a TV in the house)
+acts as a passive Copycat model, so no live practitioner is needed.
+- Each channel teaches a skill family: Chef Channel (Cooking), Fix-It Hour
+  (Mechanics), Magic Hour (Illusion, with a wink at real Spellcraft), Big Bloopers
+  (Stunt), Shop-at-Home (Presence, pitch patter), Courtroom Live (Impersonation),
+  Fitness at Dawn (Vigor-linked Fitness). Fake brands and satire welcome.
+- Rate: faster than watching a person (about 1.5x live), but capped lower:
+  TV fidelity tops out around 0.7, so real practice or a live teacher is still
+  needed to finish a skill. Non-mimes can watch too, at a much slower rate.
+- Costs: time passes (hunger and energy keep running), mood effects by show,
+  and a risk of **TV brain**: too long on one channel gives odd habits or a
+  mannerism (comic memory line, small Credibility quirks).
+- Works with Repertoire limits and Fade: it is a cheap way to fill slots, not a
+  free master key.
+
+## Why Mime suits players who will not settle on one persona
+Mime is the easy-entry, versatile career: no résumé, no gate, and it feeds into every
+other path. Players who do not want to commit to one trade or one self can stay a
+mime and be a different "guise" each day. Design hook: **Guises** (saved outfit
+plus borrowed-skill loadouts kept in the Traveler's Trunk) let a player swap among
+characters quickly. Not to be confused with the sign/animal "persona" system of
+the people themselves.
+
 ## Acts
 High Mimicry turns pretending into shared fiction (Play Along, Focus, caps): see docs/MIME-ACTS.md.
 Psi is the stat that makes an Act convincing.
