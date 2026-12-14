@@ -206,3 +206,6 @@ Limits: no real controller tested; no on-screen button prompts or icons; radial 
 
 ## docs: switching while driving
 Added docs/SWITCHING.md: current behaviour (instant stop on release), GTA VI same-car switching (sourced), pull-over vs block vs AI-carries-on, client-side transition without pausing the shared world. Design only.
+
+## docs: needs, habits, injury and illness
+Added docs/NEEDS-AND-HEALTH.md (tiered gentle needs, NEED_PACE, habit formation and Neat trait with Charm bonus, injury, illness, debuffs). Updated SWITCHING.md with distance-tiered transitions. Design only.

@@ -35,7 +35,14 @@ the hard case is switching to someone elsewhere.
 4. **Block cases**: mid-crash, airborne, or while a fuse or door animation is
    running; show a short "not now" cue instead of a failed switch.
 
-## The transition
+## The transition (Tim, 2026-12-14: tiered by distance)
+- **Far away**: the GTA V style map swoop: camera rises to a town view, travels,
+  and drops onto the new person.
+- **Close by**: a smoother, shorter move (the world position is easy to find and the
+  scene is already being simulated), no map view.
+- Cut-off distance is a tuning value (suggest about 40 m, the same range as target
+  cycling). Passenger seat mechanics still need designing and building.
+
 - A quick camera move: pull up and back, travel, drop in on the new person
   (about 1 to 1.5 s, skippable with any button). During this the old person is
   already running case 2B or 2C.
