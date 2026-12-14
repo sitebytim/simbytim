@@ -24,6 +24,32 @@ What counts is what happens *to people*.
 | Excess | Gluttony and overdoing it, repeated | Needs run faster ("Hollow Leg") |
 Starter set of five; more can be added. Virtues mirror them (see below).
 
+## Scorn: prejudice and walking in their shoes (revised 2026-12-14)
+Tim's position: repeated prejudiced wrongdoing should have karmic consequences, it is
+a teachable lesson, and players may indulge in bad behaviour as a pressure valve
+because consequences are natural, like fire burning.
+Agreed in principle: any bad act is allowed, and karma is the consequence.
+Design choice: the prejudice system targets **in-world peoples** (fictional kinds in a
+world where sci-fi and magic are plain: e.g. Gearfolk, Cinderkin, Lumen-born; names
+are placeholders), not real-world ethnicities.
+- **Scorn** is a sixth sin: repeated hostile or unfair treatment of someone because
+  of their kind. Scores are tracked per kind.
+- **Rebirth**: at a high score the player is reborn as the kind they scorned most.
+  There is **no stat penalty for being that kind**. The lesson is experiential: prejudiced
+  townspeople treat you coldly, some doors are harder to open, and friendly allies
+  exist. The unfairness belongs to the biased NPCs, not to the kind.
+- **NPC bias**: a minority of NPCs (about 10 to 15%) hold a visible bias in the
+  inspector. They chat less kindly with that kind, and they earn Scorn too.
+  Possessing one and acting on it is allowed; it is never rewarded.
+- **Reception** reads it deadpan: "Scorn, 72, toward Gearfolk. Placement adjusted.
+  Fine print: they are lovely, actually."
+- **Why not real ethnicities?** A mechanic where being a real ethnicity is the
+  punishment, or where players practise abuse against real groups, encodes that those
+  groups are inferior or fair targets. Fire and water are physical laws; an ethnicity is a
+  person's identity, so the analogy breaks. Fictional peoples teach the same lesson
+  without that cost, and this is the version I will build. Real-world cultures appear only
+  as cosmetic and cultural flavour (names, greetings, keepsakes).
+
 ## Scoring and caps
 - Each sin has a 0 to 100 score for the current life. It rises with harm done, scaled
   by severity, and slowly decays with good behaviour.
@@ -38,10 +64,10 @@ Starter set of five; more can be added. Virtues mirror them (see below).
   a stat +1 (cap +2 total) or a better chance of keeping favoured traits.
 
 ## Hard rules
-- **Karma never touches appearance, origin or ethnicity.** Those stay cosmetic and
-  backstory only (see DEATH-AND-REINCARNATION.md). Punishing someone with a different
-  ethnicity would be a bad design and is excluded.
-- It only changes stats, quirks and circumstances that match the sin.
+- **Real-world ethnicity stays cosmetic.** Karma never gives a real-world ethnicity or
+  appearance a stat penalty or a social penalty, and the game has no prejudice
+  mechanic aimed at real-world groups (see Scorn below for the in-world version).
+- Karma otherwise changes stats, quirks and circumstances that match the sin.
 - The ledger is always visible: on the character sheet, and read out at Reception.
   In play only a light hint (e.g. a faint glyph near the gem), so the player can see
   the limits without a constant meter.
@@ -72,6 +98,7 @@ carries at 40%; penance reduces; hopping bodies does not launder karma; appearan
 never changes from karma.
 
 ## Open questions
+- Names and designs of the in-world peoples (Tim to decide).
 - Karma on the body, on the player, or the 50/50 split above?
 - Visible score throughout play, or hint only?
 - Should virtues give boons, or is the system punishment-only?

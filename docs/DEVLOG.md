@@ -215,3 +215,6 @@ Added docs/DEATH-AND-REINCARNATION.md (quick Checked Out card, reception gag, sa
 
 ## docs: karma
 Added docs/KARMA.md (five sins mapped to stats, caps, 40% carry-over as Karmic Debt, penance, virtues, hard rule: never affects appearance/origin/ethnicity, harm-to-people not property, body-hopping loophole). DEATH-AND-REINCARNATION table updated. Design only.
+
+## docs: karma revision (Scorn)
+Tim wants karmic consequences for prejudice. Added Scorn as a sixth sin targeting in-world peoples (reborn as the kind scorned, no stat penalty, biased NPCs visible), and kept real-world ethnicity cosmetic with the reason stated. Design only.

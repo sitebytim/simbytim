@@ -39,8 +39,9 @@ Default hand-off is the reincarnated avatar; the player may instead possess anyo
 | Origin, ethnicity, name, birth year | Rerolled about 70% (the major difference) |
 | Money, car, house keys | Not kept |
 | Karma | Sins weaken the matching stat; see KARMA.md |
-Design guards: origin and ethnicity are **cosmetic and backstory only**. They carry
-no stat modifiers and no stereotyped traits. They set appearance, hometown,
+Design guards: real-world origin and ethnicity are **cosmetic and backstory only**. They carry
+no stat modifiers and no stereotyped traits. In-world peoples (see KARMA.md, Scorn) may be
+the result of karma, again without stat penalties. They set appearance, hometown,
 greetings or language flavour, and a keepsake item, nothing mechanical.
 
 ## Making the world feel bigger
