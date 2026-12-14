@@ -173,3 +173,6 @@ Adapted the Word document's deterministic generator (persona.rs) minus crime sys
 Limits: passions only add mood while wandering (no venues yet); no spells/machines; mood has no visual effect;
 trait tables are my own numbers, untuned; client frame rate and browser UI not re-tested this round (build passes).
 Tests: 20 passed.
+
+## docs: starter content design
+Added docs/STARTER-CONTENT.md (tone guide, suitcase, Skill vs Credibility bluff system, mime career branches). Design only; no code changed, no version bump.
