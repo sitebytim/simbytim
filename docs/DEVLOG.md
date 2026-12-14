@@ -203,3 +203,6 @@ L3/R3 camera view; D-pad left/right speed 1x/4x. Server unchanged: analog walk a
 Verified: 5 unit tests; headless Chromium with a mocked navigator.getGamepads (full/half/drift stick, RB/LB cycling, Y possess,
 held A sends one interact, disconnect safe, no console errors).
 Limits: no real controller tested; no on-screen button prompts or icons; radial menu not built; driving by pad (triggers) only unit tested for trigger values, not driven in a browser; rumble depends on browser support; D-pad speed still obeys the server's driving lock.
+
+## docs: switching while driving
+Added docs/SWITCHING.md: current behaviour (instant stop on release), GTA VI same-car switching (sourced), pull-over vs block vs AI-carries-on, client-side transition without pausing the shared world. Design only.
