@@ -20,10 +20,12 @@ the master of none, and the player learns this as the tree deepens.
    **break the Act** early, with comic fallout.
 3. **Cost**: each Act drains *Focus* (Psi and Nerve based). An empty Focus ends the
    Act and leaves you tired and a bit foolish.
-4. **Ceiling**: Mimicry can imitate a skill's *outcome* only up to a cap well below
+4. **Ceiling**: an Act imitates a skill's *outcome* only up to a cap well below
    real mastery (suggested: effect strength at most 40-60% of a real expert, and
-   cooldowns). Real Skill beats it once it passes roughly 60, which is what keeps
-   cooks, drivers and builders worth being.
+   cooldowns). Copycat (see STATS-AND-SKILLS.md) lets a mime *borrow* real skills
+   from people they observe; borrowed skill is capped by Mimicry and fades, and an
+   Act's strength can use the borrowed level. Real Skill beats both once it passes
+   roughly 60, which keeps cooks, drivers and builders worth being.
 5. **Bounded and harmless in tone**: effects are comic, reversible and non-lethal.
    Consistent with the resort pillar.
 

@@ -185,3 +185,6 @@ Design only; no code changed. All numbers untuned.
 
 ## docs: mime acts
 Added docs/MIME-ACTS.md (Play Along, Focus, ceilings, example acts by level, jack-of-all-trades arc). Design only; untuned.
+
+## docs: Copycat
+Tim's correction: Mimicry can copy real skills from other professions. Added Copycat (observe, borrowed skill capped by Mimicry, repertoire slots = Psi/2, fade, partial conversion to real skill) to STATS-AND-SKILLS.md; MIME-ACTS ceiling rule updated. Design only; untuned.

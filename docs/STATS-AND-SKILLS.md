@@ -28,7 +28,8 @@ Reasoning: Psi is *noticing* what makes a person, a trade or a spell look real;
 Dexterity is *reproducing* it with the body. Charm sells it, Nerve holds it.
 Mimicry is also the engine for **Credibility** (see STARTER-CONTENT.md): the
 higher your Mimicry, the more of a profession's *look and manner* you can borrow.
-It never grants the underlying Skill.
+Correction (Tim, 2026-12-14): Mimicry CAN copycat real skills from other
+professions, see "Copycat" below. It is not only a look.
 
 ### Tree
 ```
@@ -58,6 +59,26 @@ Psi) is precise but wooden. Both can succeed, with different gap events.
 Effective Credibility in a profession = Mimicry * 0.5 + outfit/props bonus +
 reputation, capped at 100. You may take a job if Credibility >= requirement.
 Gap = requirement - real Skill. Gap events become likelier and bigger as gap grows.
+
+## Copycat (Mimicry copies real skills)
+Watching someone practice a skill lets a mime borrow it.
+- **Observe**: stay near a practitioner (an NPC or the player's own other body)
+  who is actively using the skill. Progress rate follows Mimicry affinity
+  (Psi 0.40 / Dexterity 0.35), so Psi-heavy minds pick up *what* to do and
+  Dexterity-heavy ones pick up *how*.
+- **Borrowed skill** = min(model's skill, Mimicry * 0.8) * fidelity, where fidelity
+  starts about 0.5 and rises with repeated observation (to 1.0).
+- Borrowed skill is used like a real skill for tasks up to that level (a real
+  baker's recipe works; a borrowed one works at the borrowed level).
+- **Repertoire**: only a few borrowed skills at once, about Psi/2 (rounded down,
+  minimum 1). Taking another one bumps the weakest.
+- **Fade**: borrowed levels decay over days unless used. Each real use also
+  converts a small share into permanent Skill (the "fake it till you make it" path),
+  at a better rate than learning from scratch.
+- **Needs a model**: a real person has to be doing the thing, so townspeople become
+  teachers, and the lessons live in their `memory` ("Watched Ana bake").
+- Balance: a mime tops out below the model (capped by Mimicry), copies slowly at
+  first, and loses it when not used, so specialists stay better.
 
 ## Acts
 High Mimicry turns pretending into shared fiction (Play Along, Focus, caps): see docs/MIME-ACTS.md.
