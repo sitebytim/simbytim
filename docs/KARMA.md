@@ -1,0 +1,79 @@
+# Karma
+
+Status: DESIGN ONLY (2026-12-14, Tim: "a Karma system could help death matter more;
+bad karma yields unfavorable stats upon reincarnation associated with the nature of
+the sin in the previous lifetime"). Numbers are guesses.
+
+## Idea
+Each life keeps a karma ledger. At death it is read out at Reception and shapes the
+next life's rolls: sins weaken the stat that matches their nature. This is what
+makes permanent death matter without making it long or grim.
+
+## What counts (and what does not)
+Karma measures **harm to people and neglect of duty**, not property damage.
+Destruction and chaos stay a legitimate way to play: blowing up an empty building,
+ramming a wall, comic Mime pranks that people play along with are all karma-neutral.
+What counts is what happens *to people*.
+
+| Sin | Examples (from existing or planned systems) | Rebirth effect |
+|---|---|---|
+| Wrath | Injuring people with blasts or cars, starting quarrels, ruining an occupied home | Nerve -, "Short Fuse" quirk |
+| Greed | Taking from trunks or shops without paying, scams, hoarding while neighbours starve | Charm - |
+| Sloth | Neglecting needs, habits and work for long stretches | Vigor - |
+| Deceit | A bluff that harms others, fraud when the Skill/Credibility gap hurts someone | Psi - (the faker loses perception) |
+| Excess | Gluttony and overdoing it, repeated | Needs run faster ("Hollow Leg") |
+Starter set of five; more can be added. Virtues mirror them (see below).
+
+## Scoring and caps
+- Each sin has a 0 to 100 score for the current life. It rises with harm done, scaled
+  by severity, and slowly decays with good behaviour.
+- At death: score 25 gives -1 to the matching stat, 60 gives -2. Cap -2 per stat and
+  -4 total.
+- **Carry-over**: 40% of each sin score rolls into the next life as visible
+  **Karmic Debt**, so repeating a sin hits harder, but a clean life drains it. Never
+  permanent doom.
+- **Penance** lowers scores in life: restitution (paying for a rebuild or medical
+  costs), caring for the sick, gifts, volunteering. A good ending can zero a sin.
+- **Virtues** (Kindness, Industry, Honesty, Moderation) give small boons at rebirth:
+  a stat +1 (cap +2 total) or a better chance of keeping favoured traits.
+
+## Hard rules
+- **Karma never touches appearance, origin or ethnicity.** Those stay cosmetic and
+  backstory only (see DEATH-AND-REINCARNATION.md). Punishing someone with a different
+  ethnicity would be a bad design and is excluded.
+- It only changes stats, quirks and circumstances that match the sin.
+- The ledger is always visible: on the character sheet, and read out at Reception.
+  In play only a light hint (e.g. a faint glyph near the gem), so the player can see
+  the limits without a constant meter.
+
+## At Reception (ties to the death sequence)
+The registrar reads the ledger in a deadpan way: "Wrath, 61. That's a minus two to
+Nerve. Please initial here." Higher scores escalate the paperwork gag, not the
+cruelty. The Same-sheet-new-rolls screen marks Karma-caused changes in their own colour.
+
+## NPCs
+NPCs earn karma from their own actions (quarrels, neglect) at lower scale, so some
+newcomers arrive a bit grumpy or unlucky, and the town's mood has texture.
+
+## The possession loophole
+Players can hop bodies. If karma stayed on bodies, a player could sin as one person,
+switch, and let that person take the penalty.
+Recommendation: sins done while you possess someone are written to **that person's
+ledger and 50% to the player's own soul ledger**, which follows the player through
+reincarnations. Open for Tim's decision.
+
+## Implementation sketch
+`NpcData.karma: Karma { wrath, greed, sloth, deceit, excess, debt: [f32; 5], virtues }`
+(`#[serde(default)]`); an event hook where harm is emitted (blast victims, `Impact`
+injuries, ruined occupied homes, unpaid taking); `reincarnate()` reads it. Viewer-level
+soul ledger kept in the `bookmarks` table or a new `souls` table.
+Tests: harmless destruction adds nothing; injuring a person does; caps hold; debt
+carries at 40%; penance reduces; hopping bodies does not launder karma; appearance
+never changes from karma.
+
+## Open questions
+- Karma on the body, on the player, or the 50/50 split above?
+- Visible score throughout play, or hint only?
+- Should virtues give boons, or is the system punishment-only?
+- Is "ruining an occupied home" Wrath, or just a consequence the world already handles
+  by rehoming the residents?

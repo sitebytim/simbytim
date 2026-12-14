@@ -212,3 +212,6 @@ Added docs/NEEDS-AND-HEALTH.md (tiered gentle needs, NEED_PACE, habit formation 
 
 ## docs: death and reincarnation
 Added docs/DEATH-AND-REINCARNATION.md (quick Checked Out card, reception gag, same-sheet-new-rolls table, echoes, lethality setting, griefing guard). NEEDS-AND-HEALTH updated. Design only.
+
+## docs: karma
+Added docs/KARMA.md (five sins mapped to stats, caps, 40% carry-over as Karmic Debt, penance, virtues, hard rule: never affects appearance/origin/ethnicity, harm-to-people not property, body-hopping loophole). DEATH-AND-REINCARNATION table updated. Design only.
