@@ -15,7 +15,9 @@ something, not to punish.
 ## 3. Sci-fi and magic are plain facts
 Nobody in this world argues about whether magic is real. Spellcraft, stargazing and
 machine tinkering are hobbies on the same shelf as baking and swimming. Wonders
-get no explanation scene and no "is this real?" doubt. (v0.4: spellcraft and
+get no explanation scene and no "is this real?" doubt. Magic is still mysterious and absurd: it works, nobody can say why, and people may
+comment on that. Mystery is flavor, not doubt.
+(v0.4: spellcraft and
 tinkering exist as passions only; no spells or machines yet.)
 
 ## 4. Choices over missions

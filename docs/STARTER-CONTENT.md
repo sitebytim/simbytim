@@ -30,6 +30,19 @@ avatar's initial inventory, and **every avatar has one**, player-possessed or no
   passion and job (a baker has a rolling pin, a stargazer a brass telescope).
 - Code shape: `NpcData.trunk: Vec<Item>` (`#[serde(default)]`, so old saves load).
 
+### The trunk is an item
+For immersion the trunk is a world object, not a menu. It can be set down, left
+behind, lent, or lost (comic set-pieces, e.g. it wanders off, or is found in the
+wrong town).
+- Anyone without a trunk can **send for another by post**. At a mailbox or the
+  Depot (the post office) choose "Order a Traveler's Trunk" (about $25). It arrives
+  at their home in one to two days, carried by the existing Depot delivery loop, so
+  a real person walks it to the door.
+- Items inside a lost trunk are lost with it (unless it is found). The replacement
+  arrives with a basic kit and a slip of paper with a deadpan note about the last one.
+- Possible flavor: the delivery slip reads "Contents may have been rearranged in
+  transit. We cannot explain this and are not required to."
+
 ## Default trunk kit (for the arriving player; NPCs vary)
 | Item | Use |
 |---|---|

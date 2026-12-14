@@ -176,3 +176,9 @@ Tests: 20 passed.
 
 ## docs: starter content design
 Added docs/STARTER-CONTENT.md (tone guide, suitcase, Skill vs Credibility bluff system, mime career branches). Design only; no code changed, no version bump.
+
+## docs: stats, skill tree, controller-first, trunk as item
+Added docs/STATS-AND-SKILLS.md (6 stats; Mimicry affinity Psi 0.40 / Dexterity 0.35; tree; growth formula),
+docs/CONTROLLER.md (controller-first rules, layout, Gamepad API plan; untested on hardware),
+and updated STARTER-CONTENT (trunk as an orderable item delivered by the Depot loop) and DESIGN-PILLARS (magic odd but accepted).
+Design only; no code changed. All numbers untuned.
