@@ -194,3 +194,12 @@ Added the passive TV-watching Copycat (channels teach skill families, 1.5x live 
 
 ## docs: review of Qwen's traffic and controller notes
 Added docs/TRAFFIC.md (real code vs Qwen's sample: wrong heading convention, would ram houses, borrow errors, nonexistent fields; road-graph approach proposed) and a review section in CONTROLLER.md (what is adopted, what differs). Design only.
+
+## v0.4.1 - gamepad input
+Added client/src/gamepad.ts (radial dead zone 0.18, power curve, edge-triggered buttons, rumble) and wired it into main.ts.
+Mapping follows docs/CONTROLLER.md with these choices: A = interact on foot, engine in a car; B = close inspector / exit car;
+Y = possess focused person on foot, gear in a car; X = charge on foot, handbrake in a car; bumpers cycle people within 40 m;
+L3/R3 camera view; D-pad left/right speed 1x/4x. Server unchanged: analog walk already scaled by magnitude.
+Verified: 5 unit tests; headless Chromium with a mocked navigator.getGamepads (full/half/drift stick, RB/LB cycling, Y possess,
+held A sends one interact, disconnect safe, no console errors).
+Limits: no real controller tested; no on-screen button prompts or icons; radial menu not built; driving by pad (triggers) only unit tested for trigger values, not driven in a browser; rumble depends on browser support; D-pad speed still obeys the server's driving lock.

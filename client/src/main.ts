@@ -1,4 +1,5 @@
 // The client only draws what the server says and sends key presses.
+import { BUTTON, Pad, type PadFrame } from './gamepad';
 import * as THREE from 'three';
 import type { Activity, Building, ClientMsg, DebrisRow, PersonView, ServerMsg } from '../../shared/protocol';
 import { box, carMesh, gem, loadModels, mat, personMesh, type CarMesh, type PersonMesh } from './models';
@@ -283,7 +284,11 @@ function apply(s: Snapshot) {
   }
   s.debris.forEach(upsertDebris);
   charges = s.charges;
-  for (const [id, x, y, z] of s.blasts) if (!seenBlasts.has(id)) { seenBlasts.add(id); blastAt(x, y, z); }
+  for (const [id, x, y, z] of s.blasts) if (!seenBlasts.has(id)) {
+    seenBlasts.add(id);
+    blastAt(x, y, z);
+    if (focus.distanceTo(new THREE.Vector3(x, y, z)) < 40) pad.rumble('long');
+  }
   s.npcs.forEach(([x, z, activity, hidden], i) => {
     const p = (npcs[i] ??= person());
     p.target.set(x, 0, z);
@@ -450,14 +455,86 @@ canvas.addEventListener('pointerup', (e) => {
   send({ type: 'inspect', id: best });
 });
 
+// ---- gamepad ----
+const pad = new Pad();
+let padFrame: PadFrame = pad.poll();
+const ring = new THREE.Mesh(
+  new THREE.RingGeometry(0.7, 0.9, 32).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.9 }),
+);
+ring.visible = false;
+ring.renderOrder = 10;
+scene.add(ring);
+let padWasConnected = false;
+
+/** Cycle the inspected person through the nearest ones; wraps around. */
+function cycleTarget(step: 1 | -1) {
+  const mine = latest?.viewers.find((v) => v.id === myId)?.person;
+  if (mine === undefined || !npcs[mine]) return;
+  const from = npcs[mine].group.position;
+  const near = npcs
+    .map((p, i) => ({ i, d: p.group.position.distanceTo(from), ok: p.group.visible && i !== mine }))
+    .filter((c) => c.ok && c.d < 40)
+    .sort((a, b) => a.d - b.d);
+  if (!near.length) return;
+  const at = near.findIndex((c) => c.i === selected);
+  const next = near[(at < 0 ? (step > 0 ? 0 : near.length - 1) : (at + step + near.length) % near.length)].i;
+  selected = next;
+  send({ type: 'inspect', id: next });
+  pad.rumble('short');
+}
+
+function handlePad(dt: number) {
+  padFrame = pad.poll();
+  const p = padFrame;
+  if (p.connected !== padWasConnected) {
+    padWasConnected = p.connected;
+    say(p.connected ? 'Controller connected' : 'Controller disconnected');
+  }
+  if (!p.connected) return;
+  // Right stick orbits the camera; counts as looking around so car-follow waits.
+  if (p.look[0] || p.look[1]) {
+    yaw -= p.look[0] * dt * 2.8;
+    pitch = THREE.MathUtils.clamp(pitch + p.look[1] * dt * 1.8, -0.5, 1.3);
+    lastDrag = performance.now();
+  }
+  if (p.pressed(BUTTON.LB)) cycleTarget(-1);
+  if (p.pressed(BUTTON.RB)) cycleTarget(1);
+  if (p.pressed(BUTTON.B)) {
+    if (selected >= 0) closeInspector();
+    else if (you?.car) send({ type: 'interact' });
+  }
+  if (p.pressed(BUTTON.A)) {
+    send({ type: you?.car ? 'engine' : 'interact' });
+    pad.rumble('short');
+  }
+  if (p.pressed(BUTTON.X) && !you?.car) send({ type: 'charge' });
+  if (p.pressed(BUTTON.Y)) {
+    if (you?.car) send({ type: 'shift' });
+    else if (selected >= 0) possess();
+  }
+  if (p.pressed(BUTTON.L3) || p.pressed(BUTTON.R3)) { view = (view + 1) % views.length; say(`Camera: ${views[view]}`); }
+  if (p.pressed(BUTTON.LEFT)) send({ type: 'speed', value: 1 });
+  if (p.pressed(BUTTON.RIGHT)) send({ type: 'speed', value: 4 });
+  if (p.pressed(BUTTON.UP)) say("The Traveler's Trunk is not built yet");
+}
+
 function sendControls() {
   const axis = (plus: string, minus: string) => Number(keys.has(plus)) - Number(keys.has(minus));
+  const pd = padFrame;
   let message: ClientMsg;
   if (you?.car) {
-    message = { type: 'drive', throttle: Number(keys.has('KeyW')), brake: Number(keys.has('KeyS')), steer: axis('KeyD', 'KeyA'), handbrake: keys.has('Space') };
+    message = {
+      type: 'drive',
+      throttle: Math.max(Number(keys.has('KeyW')), pd.throttle),
+      brake: Math.max(Number(keys.has('KeyS')), pd.brake),
+      steer: pd.move[0] || axis('KeyD', 'KeyA'),
+      handbrake: keys.has('Space') || pd.held(BUTTON.X),
+    };
   } else {
     // Rotate by the camera's heading so W always means "away from the camera".
-    const forward = axis('KeyW', 'KeyS'), right = axis('KeyD', 'KeyA');
+    const forward = pd.move[1] ? -pd.move[1] : axis('KeyW', 'KeyS');
+    const right = pd.move[0] || axis('KeyD', 'KeyA');
     message = {
       type: 'walk',
       x: +(-Math.sin(yaw) * forward + Math.cos(yaw) * right).toFixed(2),
@@ -536,7 +613,11 @@ function updateCamera(dt: number, blend: number) {
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
+  handlePad(dt);
   sendControls();
+  const ringed = selected >= 0 ? npcs[selected] : undefined;
+  ring.visible = !!ringed?.group.visible;
+  if (ringed) ring.position.set(ringed.group.position.x, 0.05, ringed.group.position.z);
 
   const blend = 1 - Math.exp(-dt * 14);
   for (const p of npcs) {

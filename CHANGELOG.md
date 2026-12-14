@@ -2,6 +2,11 @@
 
 Newest first. The long version, with reasons and measurements, is in `docs/DEVLOG.md`.
 
+## 0.4.1
+- Gamepad support (standard mapping): left stick walk/steer with analog speed, right stick camera orbit, triggers gas/brake, A context (interact / engine), B back, X charge / handbrake, Y possess focused person / gear, bumpers cycle nearby people with a yellow focus ring, stick click camera view, D-pad left/right speed 1x/4x, rumble on blasts and cycling.
+- Radial dead zone, response curve, edge-triggered buttons, safe with missing buttons or no pad.
+- 5 client tests (`npm test`); simulated-gamepad browser run.
+
 ## 0.4.0
 - Persona: each person has a sign, animal, element and passion, deterministic from the world seed; old saves get one on load.
 - Traits change need decay, pay, chat friendliness, and joy in free time.

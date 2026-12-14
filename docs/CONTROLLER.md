@@ -1,6 +1,6 @@
 # Controller-first design
 
-Status: DESIGN. Decision (Tim, 2026-12-14): the game must be fully playable on a
+Status: v0.4.1 implements movement, camera, driving inputs, target cycling with a focus ring, possession, interact and rumble (client/src/gamepad.ts). NOT built: radial menu, Trunk, indoor transitions. Decision (Tim, 2026-12-14): the game must be fully playable on a
 gamepad. Interactions stay as simple as GTA or The Sims 2 on PS2. Keyboard and
 mouse stay supported but are no longer the design baseline.
 

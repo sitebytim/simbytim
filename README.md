@@ -76,7 +76,7 @@ Tests: `cd server && cargo test --release`
 - NPCs do not react to cars or explosions beyond being knocked over, and may stand in the road.
 - Models: static only (no animation); no Draco, Meshopt or KTX2; only the driver's door swings.
 - Frame rate on real graphics hardware has not been measured. Tested on Linux with Chromium only.
-- Keyboard and mouse only today; controller support is now a design requirement (docs/CONTROLLER.md), not built. WebGL only, plain boxes for art.
+- Gamepad support is new (v0.4.1) and tested only with a simulated pad, never real hardware. No radial menu, no Traveler's Trunk button (D-pad up only prints a note), no seamless interior transitions (no interiors exist), and driving by pad is untested in a browser. WebGL only, plain boxes for art.
 - No license has been chosen yet.
 
 See the status table at the top of `docs/DEVLOG.md`.
