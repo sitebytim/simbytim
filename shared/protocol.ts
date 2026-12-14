@@ -17,6 +17,7 @@ export interface PersonView {
   type: 'npc'; id: number; name: string; activity: Activity; hunger: number; energy: number;
   money: number; home: string; job: string; thought: string; possessed: boolean;
   memory: string[]; friends: [string, number][];
+  mood?: number; persona?: { label: string; passion: string } | null;
 }
 
 export type ServerMsg =

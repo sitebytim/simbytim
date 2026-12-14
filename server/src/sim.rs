@@ -1,5 +1,6 @@
 //! The authoritative world: NPC needs and schedules, economy, weather, physics.
 //! No networking here, so it can be tested on its own.
+use crate::persona::{Persona, Traits};
 use crate::cars::{parking_spots, Car, Controls, Door, Gear, Impact, CAR_COUNT, DOOR_TIME};
 use crate::destruct::{self, Broken, Structure};
 use crate::city::{cell_pos, pos_cell, City, Kind, Rng, CELL, GRID};
@@ -70,7 +71,15 @@ pub struct NpcData {
     /// Building index of the parcel they are carrying, if any.
     #[serde(default)]
     pub delivery: Option<usize>,
+    /// Sign, animal, element, passion. Old saves get one generated on load.
+    #[serde(default)]
+    pub persona: Option<Persona>,
+    /// 0 = miserable, 100 = glowing. Starts content.
+    #[serde(default = "default_mood")]
+    pub mood: f32,
 }
+
+fn default_mood() -> f32 { 60.0 }
 
 impl NpcData {
     fn remember(&mut self, what: String) {
@@ -230,6 +239,8 @@ impl Sim {
                         x,
                         z,
                         delivery: None,
+                        persona: Some(Persona::generate(seed, i)),
+                        mood: 60.0,
                     },
                     body: walker(&mut physics, x, z),
                     path: VecDeque::new(),
@@ -425,11 +436,21 @@ impl Sim {
         let asleep = n.data.activity == Activity::Sleep && n.inside.is_some();
         n.chat_cooldown = (n.chat_cooldown - m).max(0.0);
         n.stun = (n.stun - m).max(0.0);
-        n.data.hunger = (n.data.hunger + if asleep { 0.04 } else { 0.11 } * m).min(100.0);
-        n.data.energy = (n.data.energy + if asleep { 0.22 } else { -0.07 } * m).clamp(0.0, 100.0);
+        let tr = n.data.persona.map(|p| p.traits).unwrap_or(Traits { sociability: 1.0, work_ethic: 1.0, need_decay: 1.0, joy: 1.0 });
+        n.data.hunger = (n.data.hunger + if asleep { 0.04 } else { 0.11 } * m * tr.need_decay).min(100.0);
+        n.data.energy = (n.data.energy + if asleep { 0.22 } else { -0.07 * tr.need_decay } * m).clamp(0.0, 100.0);
         if n.data.activity == Activity::Work && n.inside == Some(n.data.job) {
-            n.data.money += 0.12 * m;
+            n.data.money += 0.12 * m * tr.work_ethic;
         }
+        // Mood: free time spent on a passion lifts it; unmet needs drag it down.
+        let free = n.data.activity == Activity::Wander && n.inside.is_none();
+        let mut dm = 0.0;
+        if free { dm += 0.25 * tr.joy; }
+        if n.data.hunger > 65.0 { dm -= 0.15; }
+        if n.data.energy < 25.0 { dm -= 0.15; }
+        // Drift back toward contentment so nobody stays euphoric or despairing forever.
+        dm += (60.0 - n.data.mood) * 0.002;
+        n.data.mood = (n.data.mood + dm * m).clamp(0.0, 100.0);
     }
 
     fn choose(&self, i: usize) -> Activity {
@@ -595,6 +616,7 @@ impl Sim {
                 n.data.hunger = 0.0;
                 n.data.meals += 1;
                 n.data.remember(format!("Ate at the {place}"));
+                n.data.mood = (n.data.mood + 2.0).min(100.0);
             } else {
                 n.target = None; // pick somewhere else on the next think
             }
@@ -615,7 +637,9 @@ impl Sim {
                 if (x.data.x - y.data.x).hypot(x.data.z - y.data.z) > 1.8 {
                     continue;
                 }
-                let delta = if self.rng.float() < 0.8 { 4.0 } else { -6.0 };
+                let soc = |n: &Npc| n.data.persona.map(|p| p.traits.sociability).unwrap_or(1.0);
+                let kind = (0.8 + 0.1 * ((soc(&self.npcs[a]) + soc(&self.npcs[b])) / 2.0 - 1.0)).clamp(0.6, 0.95);
+                let delta = if self.rng.float() < kind { 4.0 } else { -6.0 };
                 let verb = if delta > 0.0 { "Had a nice chat with" } else { "Argued with" };
                 let names = (self.npcs[a].data.name.clone(), self.npcs[b].data.name.clone());
                 for (me, other, name) in [(a, b, names.1), (b, a, names.0)] {
@@ -623,6 +647,7 @@ impl Sim {
                     let v = n.data.friends.entry(other).or_insert(0.0);
                     *v = (*v + delta).clamp(-100.0, 100.0);
                     n.data.remember(format!("{verb} {name}"));
+                    n.data.mood = (n.data.mood + if delta > 0.0 { 3.0 } else { -4.0 }).clamp(0.0, 100.0);
                     n.chat_cooldown = 60.0;
                 }
             }
@@ -1141,6 +1166,14 @@ impl Sim {
         if let Some((&j, _)) = best.filter(|&(_, &v)| v >= 8.0) {
             return format!("I hope I run into {} today.", self.npcs[j].data.name);
         }
+        if let Some(p) = d.persona {
+            if d.activity == Activity::Wander && d.mood > 65.0 {
+                return format!("A good evening for {}.", p.passion.verb());
+            }
+        }
+        if d.mood < 30.0 {
+            return "Everything feels a bit grey today.".into();
+        }
         "Nothing much on my mind.".into()
     }
 
@@ -1203,6 +1236,8 @@ impl Sim {
             "home": self.city.buildings[d.home].name, "job": self.city.buildings[d.job].name,
             "thought": self.thought(i), "possessed": n.pilot.is_some(),
             "memory": d.memory,
+            "mood": d.mood,
+            "persona": d.persona.map(|p| json!({"label": p.label(), "passion": p.passion.verb(), "sign": p.sign, "animal": p.animal, "element": p.element})),
             "friends": friends.iter().take(3).map(|&(&j, &v)| json!([self.npcs[j].data.name, v])).collect::<Vec<_>>(),
         }))
     }
@@ -1304,5 +1339,8 @@ impl Sim {
         let Some(n) = self.npcs.get_mut(i) else { return };
         self.physics.bodies[n.body].set_translation(Vector::new(data.x, 0.9, data.z), true);
         n.data = data;
+        if n.data.persona.is_none() {
+            n.data.persona = Some(Persona::generate(self.seed, i));
+        }
     }
 }

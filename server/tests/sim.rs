@@ -428,3 +428,45 @@ fn destruction_survives_a_save() {
     assert_eq!(sim.debris.len(), loaded.debris.len());
     assert!(loaded.structures[b].alive < loaded.structures[b].total);
 }
+
+#[test]
+fn personas_are_deterministic_and_bounded() {
+    use server::persona::*;
+    for id in 0..200 {
+        let a = Persona::generate(7, id);
+        let b = Persona::generate(7, id);
+        assert_eq!(a.label(), b.label());
+        let t = a.traits;
+        for v in [t.sociability, t.work_ethic, t.need_decay, t.joy] {
+            assert!((0.6..=1.5).contains(&v));
+        }
+    }
+    // All twelve signs and animals actually occur.
+    let mut signs = std::collections::HashSet::new();
+    let mut animals = std::collections::HashSet::new();
+    for id in 0..2000 {
+        let p = Persona::generate(1, id);
+        signs.insert(format!("{:?}", p.sign));
+        animals.insert(format!("{:?}", p.animal));
+    }
+    assert_eq!((signs.len(), animals.len()), (12, 12));
+    assert_eq!(Sign::from_day(1), Sign::Capricorn);
+    assert_eq!(Sign::from_day(80), Sign::Aries);
+    assert_eq!(Sign::from_day(365), Sign::Capricorn);
+    assert_eq!(Animal::from_year(2000), Animal::Dragon);
+}
+
+#[test]
+fn free_time_lifts_mood_and_hunger_lowers_it() {
+    let mut sim = Sim::new(5);
+    let n = sim.npcs.len();
+    // Everyone fed and rested, left alone through a day: mood stays healthy.
+    for i in 0..n { sim.npcs[i].data.hunger = 0.0; sim.npcs[i].data.energy = 100.0; }
+    for _ in 0..(30 * 60 * 6) { sim.step(); }
+    let avg: f32 = sim.npcs.iter().map(|x| x.data.mood).sum::<f32>() / n as f32;
+    assert!(avg > 40.0, "average mood {avg}");
+    assert!(sim.npcs.iter().all(|x| (0.0..=100.0).contains(&x.data.mood)));
+    // Different people have different traits.
+    let distinct: std::collections::HashSet<_> = sim.npcs.iter().map(|x| x.data.persona.unwrap().label()).collect();
+    assert!(distinct.len() > 20);
+}

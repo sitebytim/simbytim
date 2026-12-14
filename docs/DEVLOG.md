@@ -166,3 +166,10 @@ Design: `docs/DESTRUCTION.md`.
   reconstructed locally: v0.1.0 and v0.2.0 are commits made from saved copies of those states, v0.3.0
   is the real working tree. The commit dates are the date they were made, not the date of the work.
 - `cargo new` creates a nested git repository inside `server/`; it is excluded from this repository.
+
+## v0.4.0 - persona, mood, design pillars
+Design correction from Tim: life simulator and escapist resort, not GTA. Wrote docs/DESIGN-PILLARS.md.
+Adapted the Word document's deterministic generator (persona.rs) minus crime systems.
+Limits: passions only add mood while wandering (no venues yet); no spells/machines; mood has no visual effect;
+trait tables are my own numbers, untuned; client frame rate and browser UI not re-tested this round (build passes).
+Tests: 20 passed.

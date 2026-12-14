@@ -352,7 +352,13 @@ function drawStatus() {
   text.innerHTML = html;
   for (const b of $('status').querySelectorAll('button'))
     b.classList.toggle('on', Number(b.dataset.speed) === latest.speed);
-  $('mind').innerHTML = `<em>“${esc(p.thought)}”</em><br>Home: ${esc(p.home)}<br>Job: ${esc(p.job)}<br>${story(p)}`;
+  $('mind').innerHTML = `<em>“${esc(p.thought)}”</em><br>${who(p)}Home: ${esc(p.home)}<br>Job: ${esc(p.job)}<br>${story(p)}`;
+}
+
+function who(p: PersonView) {
+  const mood = p.mood === undefined ? '' : `Mood ${p.mood.toFixed(0)}/100<br>`;
+  const per = p.persona ? `${esc(p.persona.label)}<br>Free time: ${esc(p.persona.passion)}<br>` : '';
+  return mood + per;
 }
 
 function story(p: PersonView) {
@@ -382,7 +388,7 @@ function drawInspector(n: PersonView) {
   possessButton.style.display = n.possessed ? 'none' : '';
   inspectorText.innerHTML = `<b>${esc(n.name)}</b> (${n.activity})<br><em>“${esc(n.thought)}”</em><br>
     Hunger ${bar(n.hunger)}<br>Energy ${bar(n.energy)}<br>$${n.money.toFixed(0)}<br>
-    Home: ${esc(n.home)}<br>Job: ${esc(n.job)}<br>${story(n)}`;
+    ${who(n)}Home: ${esc(n.home)}<br>Job: ${esc(n.job)}<br>${story(n)}`;
 }
 setInterval(() => selected >= 0 && send({ type: 'inspect', id: selected }), 500);
 

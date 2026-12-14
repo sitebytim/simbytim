@@ -2,6 +2,13 @@
 
 Newest first. The long version, with reasons and measurements, is in `docs/DEVLOG.md`.
 
+## 0.4.0
+- Persona: each person has a sign, animal, element and passion, deterministic from the world seed; old saves get one on load.
+- Traits change need decay, pay, chat friendliness, and joy in free time.
+- Mood (0-100) shown in the inspector; thoughts reflect it.
+- docs/DESIGN-PILLARS.md: life-sim / resort / sci-fi-and-magic direction.
+- 2 new tests (20 total).
+
 ## 0.3.0 - 2026-12-09 - Destruction
 - Every building is a 10 x 10 x N grid of 1 m cells (wall, glass, roof) with health.
 - Load-bearing rule: cells that lose support collapse, a moment apart.
